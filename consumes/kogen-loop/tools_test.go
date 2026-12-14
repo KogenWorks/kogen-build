@@ -159,7 +159,7 @@ func TestToolsRunsTheBuildersCalls(t *testing.T) {
 	}
 
 	// write_file under Root, relative; read_file numbers lines.
-	if got := run(t, tl, "write_file", map[string]any{"path": "dir/new.txt", "content": "one\ntwo\n"}); got != "ok" {
+	if got := run(t, tl, "write_file", map[string]any{"path": "dir/new.txt", "content": "one\ntwo\n"}); got != "ok: created dir/new.txt (8 bytes)" {
 		t.Errorf("tools.Tools.Root: write_file = %q", got)
 	}
 	if b, err := os.ReadFile(filepath.Join(root, "dir", "new.txt")); err != nil || string(b) != "one\ntwo\n" {
