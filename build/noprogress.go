@@ -207,29 +207,78 @@ func hostFailedPass(pass verify.Pass) bool {
 	return false
 }
 
+func testOnlyNotice(round int, pass verify.Pass) string {
+	n := itoa(pass.N)
+	quote := ""
+	if q := firstFailureQuote(pass); q != "" {
+		quote = "First line of its output: " + q + "\n"
+	}
+	return "Round " + itoa(round) + " only added new test file(s): adding test files without editing implementation code does not count as progress, so it was not verified again; pass " + n + " is still red.\n" +
+		"Make an edit toward the first named failure: " + firstFailure(pass) + ".\n" + quote +
+		"If a correct implementation cannot make it pass because a protected file is wrong, report a protected-file blocker " +
+		"with its paths, the contradiction and your observed evidence instead.\n" +
+		"Another round without non-test edits stops the Build as no_progress."
+}
+
+func (b *Attempt) onlyAddedTestFiles(start, tree string) (bool, error) {
+	if start == tree {
+		return false, nil
+	}
+	out, err := b.checkRepo().OK("diff-tree", "-r", "--no-commit-id", "--name-status", "--no-renames", "-z", start, tree)
+	if err != nil {
+		return false, err
+	}
+	fields := strings.Split(out, "\x00")
+	seen := false
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, p := fields[i], fields[i+1]
+		if status == "" {
+			continue
+		}
+		seen = true
+		if status != "A" || !isTestFile(p) {
+			return false, nil
+		}
+	}
+	return seen, nil
+}
+
 // noEditRound decides, after the fixers, what a round that left the candidate tree unchanged
-// without a file-write call means. stage is the active stage ID ("" for the whole Intent). A round with edits, or whose tree
+// without a file-write call, or that only added new test files, means. stage is the active stage ID ("" for the whole Intent). A round with edits, or whose tree
 // no remembered red pass checked, is verified as usual (check true). A round that left the tree
-// of the remembered red pass gets one notice instead of a verification, and a second one stops
+// of the remembered red pass as it was (or only added new test files) gets one notice instead of a verification, and a second one stops
 // the Build as no_progress; neither runs a pass, its checks or its acceptance.
 func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err error) {
 	w := &b.noEdit
 	start, wrote := w.roundStart, w.wrote
 	w.roundStart, w.wrote = "", false
-	if start == "" || wrote {
+	if start == "" {
 		return "", true, nil
 	}
 	tree, err := snapshotTree(b.checkRepo(), b.Start, b.Excluded)
 	if err != nil {
 		return "", false, err
 	}
+	testOnly := false
 	if tree != start {
+		testOnly, err = b.onlyAddedTestFiles(start, tree)
+		if err != nil {
+			return "", false, err
+		}
+		if !testOnly {
+			return "", true, nil
+		}
+	} else if wrote {
 		return "", true, nil
 	}
 	w.noEdits++
 	red := w.red
-	if red == nil || red.stage != stage || red.pass.Tree != tree {
-		b.s.Progress("kogen: round " + itoa(b.Round) + " made no edits")
+	if red == nil || red.stage != stage || red.pass.Tree != start {
+		if testOnly {
+			b.s.Progress("kogen: round " + itoa(b.Round) + " only added test files")
+		} else {
+			b.s.Progress("kogen: round " + itoa(b.Round) + " made no edits")
+		}
 		return "", true, nil
 	}
 	pass := red.pass
@@ -238,9 +287,16 @@ func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err er
 		b.s.Progress("kogen: round " + itoa(b.Round) + " made no edits")
 		return "", true, nil
 	}
+	if testOnly {
+		red.pass.Tree = tree
+	}
 	if red.noticeRound == 0 {
 		red.noticeRound = b.Round
 		first := firstFailure(pass)
+		if testOnly {
+			b.s.Progress("kogen: round " + itoa(b.Round) + " only added test files; not verifying again; asked the builder to edit toward " + first + " or report a protected-file blocker")
+			return testOnlyNotice(b.Round, pass), false, nil
+		}
 		b.s.Progress("kogen: round " + itoa(b.Round) + " made no edits; not verifying the tree of pass " + itoa(pass.N) +
 			" again; asked the builder to edit toward " + first + " or report a protected-file blocker")
 		return noEditNotice(b.Round, pass), false, nil

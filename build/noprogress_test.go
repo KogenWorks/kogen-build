@@ -433,3 +433,20 @@ func TestNoEditStopQuotesTheFirstOutputLineAfterTheFirstFailureLine(t *testing.T
 	contains(t, "stop lines", a.out.String(), "  failing: test\n  first failure: test\n  first failure output: --- FAIL: TestX\n  rounds without edits: 2 of 3\n"+
 		"  No further verification or model request was made. Fix the named failure by hand, or `kogen intent resume "+id+"` to verify again and give the builder the feedback again.\n")
 }
+
+func TestARoundThatOnlyAddsANewTestFileCountsAsNoProgress(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := e.prov
+	f.then(
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
+		f.calls("write_file", map[string]any{"path": "extra_test.go", "content": "package p\n"}, "finish", map[string]any{"summary": "add test"}),
+		f.calls("write_file", map[string]any{"path": "more_test.go", "content": "package p\n"}, "finish", map[string]any{"summary": "add another test"}),
+	)
+	a := e.build()
+	eq(t, "exit", a.exit, 1)
+	id := e.onlyRun()
+	eq(t, "pass events", passEvents(t, e, id), 1)
+	eq(t, "model requests", f.count(), 3)
+	contains(t, "diagnostic", a.out.String(), "candidate/no_progress")
+}
