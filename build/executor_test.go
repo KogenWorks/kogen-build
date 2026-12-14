@@ -506,6 +506,7 @@ func TestExternalInterruptReportedAsAnExecutorFailureStillExitsWithTheSignal(t *
 	e.useExecutor("")
 	inRound := make(chan struct{})
 	f := newFakeExecutor(t, func(n int, ctx context.Context, root string, in executor.Input) (executor.RoundResult, error) {
+		writeFile(t, filepath.Join(root, "app.txt"), "partial edit\n", 0o644)
 		close(inRound)
 		<-ctx.Done()
 		return executor.RoundResult{}, executor.Fail(executor.ReasonInterrupted, "the round was interrupted")
@@ -517,6 +518,10 @@ func TestExternalInterruptReportedAsAnExecutorFailureStillExitsWithTheSignal(t *
 	if a.exit != 130 {
 		t.Fatalf("exit %d err %v\n%s", a.exit, a.err, a.shown())
 	}
+	_, state := e.checkpoint(e.onlyRun())
+	c := state["continuation"].(map[string]any)
+	eq(t, "interrupted external round", c["stage"], any(StageTool))
+	eq(t, "interrupted owner", c["owner"], any("build"))
 }
 
 func TestExternalUnsupportedEndingsAreProtocolFailures(t *testing.T) {

@@ -141,7 +141,9 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.
 				if saveErr := b.Save(Continuation{Stage: StageUsageLimit, Feedback: in.Feedback}); saveErr != nil {
 					return saveErr
 				}
-			} else if b.ext != nil {
+			} else if b.ext != nil && b.s.Err() == nil && ctx.Err() == nil {
+				// A cancelled external round may already have edited the tree.
+				// Keep its saved tool boundary when reporting the interruption.
 				if previous.Stage == StageUsageLimit {
 					previous = Continuation{Stage: StageBuilder}
 				}
