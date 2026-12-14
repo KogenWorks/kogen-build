@@ -21,8 +21,8 @@ import (
 
 // The builder's tools: the file and command tools plus the two terminal tools.
 var (
-	builderTools = []string{"shell", "read_file", "view_image", "write_file"}
-	builderDefs  = []string{"shell", "read_file", "view_image", "write_file", "finish", "report_blocker"}
+	builderTools = []string{"shell", "read_file", "view_image", "write_file", "replace_text"}
+	builderDefs  = []string{"shell", "read_file", "view_image", "write_file", "replace_text", "finish", "report_blocker"}
 )
 
 // builderDefinitions are the builder's tool definitions, the shell's with the executing tool's
@@ -208,7 +208,7 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 			return loop.Handled{Handled: true, Output: tools.Output{Text: text}}, nil
 		},
 		AfterCall: func(ctx context.Context, call tools.Call, out tools.Output, terminal bool, input []any) error {
-			if call.Name == "write_file" {
+			if call.Name == "write_file" || call.Name == "replace_text" {
 				b.noEdit.wrote = true
 			}
 			if !terminal {
