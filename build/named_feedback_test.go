@@ -296,10 +296,11 @@ func TestWholeIntentRedFeedbackEndsWithTheFinishReminder(t *testing.T) {
 
 // currentBuilderPrompt updates only the deliberately changed policy in frozen request fixtures.
 func currentBuilderPrompt(s string) string {
+	s = strings.ReplaceAll(s, "write_file, finish and report_blocker", "write_file, replace_text, finish and report_blocker")
 	const old = "Kogen owns the complete acceptance/project gate at finish; avoid duplicating that whole gate in shell."
 	const replacement = "Never run the project\x27s complete test suite or the whole gate, because Kogen runs it at finish; run only focused tests of the files being changed."
 	const next = "- Implement exactly what the Intent asks."
-	const edit = "- Change existing files with the write_file tool, not with shell commands such as sed, perl, tee or here-documents."
+	const edit = "- Change existing files with write_file or replace_text, not with shell commands such as sed, perl, tee or here-documents. Rewrite a small file whole with write_file. Read a file too large for one read_file result in parts with start_line and end_line, and change it with replace_text. Never rewrite a file you have not read completely."
 	const finish = "- When the implementation is complete, call finish."
 	const keep = "- Keep behaviour the Intent does not name as changing: the output, diagnostics and error paths the current code already produces stay as they are, including on the code paths you rewrite. Before you finish, compare each rewritten path with the base version to confirm nothing the Intent left unmentioned was lost."
 	if strings.Contains(s, `\n`+next) {

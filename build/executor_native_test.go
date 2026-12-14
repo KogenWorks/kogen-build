@@ -562,3 +562,15 @@ func TestChecktimeClockReadiness(t *testing.T) {
 		})
 	}
 }
+
+func TestReplaceTextCountsAsAnEdit(t *testing.T) {
+	e := newEnv(t)
+	e.committing(map[string]string{"big.txt": "one\ntwo\nthree\n"})
+	f := e.prov
+	f.then(f.calls("replace_text", map[string]any{"path": "big.txt", "old_text": "two", "new_text": "2"}, "finish", map[string]any{"summary": "done"}), submit(f, "approve"))
+	a := e.build()
+	if a.exit != 0 {
+		t.Fatal(a.shown())
+	}
+	eq(t, "file", e.read("big.txt"), "one\n2\nthree\n")
+}
