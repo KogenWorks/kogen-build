@@ -223,3 +223,16 @@ func TestHostStopMemoryAfterOtherEnvironmentKindsDoesNotStop(t *testing.T) {
 		})
 	}
 }
+
+func TestExternalHostTimeoutDoesNotSuggestResume(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *project.Config) { c.Checks = []project.Check{{Name: "go-test", Run: timeoutScript}} })
+	e.useExecutor("")
+	f := newFakeExecutor(t, externalWritesApp("slow-1\n", harnessUsage(1, 0, 1, 0)))
+	a := e.build(withExecutor(f, nil))
+	if a.exit != 3 {
+		t.Fatalf("exit %d: %s", a.exit, a.shown())
+	}
+	contains(t, "stop", a.out.String(), "environment/host_or_base_failure")
+	checkUnsupportedBuilder(t, e, e.onlyRun(), a.out.String())
+}

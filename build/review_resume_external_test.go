@@ -204,6 +204,11 @@ func TestExternalBuilderReviewStageResumes(t *testing.T) {
 	<-done
 	id := e.onlyRun()
 	eq(t, "stage", cpContinuation(e, id)["stage"], any("review_verify"))
+	facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
+	eq(t, "review resume status", facts["resume_status"], any("potentially_available"))
+	if why, err := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json")); err != nil || why != "" {
+		t.Fatalf("finished builder prevented review resume: %q %v", why, err)
+	}
 	requests, builds := p.count(), len(fx.tasks)
 	r := e.resume(id, func(in *ResumeInput) {
 		in.External = func(project.Role) (executor.Executor, error) { return fx, nil }

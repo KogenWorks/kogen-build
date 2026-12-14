@@ -71,13 +71,17 @@ func (b *Attempt) hostOrBaseStop(pass verify.Pass) error {
 	e := sys.Fail("environment", "host_or_base_failure",
 		"check "+stop.Name+" failed the same way in verification passes "+itoa(passes[0])+" and "+itoa(passes[1])+": "+failure+
 			"; this failure is in the host or the base, not in the candidate, so no further builder round was requested; edits are left in place", 3)
+	next := "Fix the host or the base (for example, run the check when no other test suite is running), " +
+		"then `kogen intent resume " + b.Run.ID + "` verifies this candidate again, or start a fresh Build."
+	if why := b.builderResumeRefusal(); why != "" {
+		next = "Fix the host or the base. " + why + "."
+	}
 	e.Lines = []string{
 		"check: " + stop.Name + " (" + stop.Command + ")",
 		"failure: " + failure,
 		"evidence: " + stop.Name + " output of verification passes " + itoa(passes[0]) + " and " + itoa(passes[1]) + " in " + b.Run.LogPath,
 		"candidate tree: " + pass.Tree,
-		"No further builder round was requested. Fix the host or the base (for example, run the check when no other test suite is running), " +
-			"then `kogen intent resume " + b.Run.ID + "` verifies this candidate again, or start a fresh Build.",
+		"No further builder round was requested. " + next,
 	}
 	return e
 }

@@ -200,6 +200,31 @@ func (f *localFacts) blockers(b *Attempt, outcome string) []any {
 	return []any{}
 }
 
+// CheckpointBuilderRefusal lets Inspect correct older facts without opening
+// a Build or validating a resume. An empty reason is not authorization.
+func CheckpointBuilderRefusal(path string) (string, error) {
+	raw, err := readBounded(path)
+	if err != nil {
+		return "", err
+	}
+	var doc struct {
+		State struct {
+			Executor     *ExecutorState
+			Continuation struct{ Stage string }
+		}
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", err
+	}
+	if doc.State.Executor == nil || doc.State.Executor.Name == "" || doc.State.Continuation.Stage == "" {
+		return "", fmt.Errorf("missing builder executor or continuation stage")
+	}
+	var b Attempt
+	b.Executor = doc.State.Executor
+	b.Continuation.Stage = doc.State.Continuation.Stage
+	return b.builderResumeRefusal(), nil
+}
+
 // update publishes the record after a change of phase or outcome (an empty argument keeps
 // the current phase; no outcome means the Build is active).
 func (f *localFacts) update(b *Attempt, phase, outcome string) error {
@@ -248,6 +273,8 @@ func (f *localFacts) update(b *Attempt, phase, outcome string) error {
 		status = "unsupported"
 	case outcome == "":
 		status = "requires_validation"
+	case b.builderResumeRefusal() != "":
+		status = "unsupported"
 	default:
 		status = "potentially_available"
 	}

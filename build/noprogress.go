@@ -257,10 +257,13 @@ func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err er
 	if q := firstFailureQuote(pass); q != "" {
 		e.Lines = append(e.Lines, "first failure output: "+q)
 	}
+	next := "Fix the named failure by hand, or `kogen intent resume " + b.Run.ID + "` to verify again and give the builder the feedback again."
+	if why := b.builderResumeRefusal(); why != "" {
+		next = why + "."
+	}
 	e.Lines = append(e.Lines,
 		"rounds without edits: "+itoa(w.noEdits)+" of "+itoa(w.rounds),
-		"No further verification or model request was made. Fix the named failure by hand, or `kogen intent resume "+
-			b.Run.ID+"` to verify again and give the builder the feedback again.",
+		"No further verification or model request was made. "+next,
 	)
 	return "", false, e
 }

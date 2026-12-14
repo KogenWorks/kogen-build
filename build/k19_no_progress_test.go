@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,6 +89,7 @@ func TestExternalRoundsWithoutEditsGetANoticeThenStopAsNoProgress(t *testing.T) 
 	eq(t, "round 3 input", seen[2].Feedback, noEditNoticeText)
 	eq(t, "reviews", reviews, 0)
 	id := e.onlyRun()
+	checkUnsupportedBuilder(t, e, id, a.out.String())
 	eq(t, "pass events", passEvents(t, e, id), 1)
 	eq(t, "outcome", e.result(id)["outcome"], any("no_progress"))
 }
@@ -167,4 +169,22 @@ func TestExternalRepeatedFailureWithFreshTreesStops(t *testing.T) {
 	}
 	b, _ := json.Marshal(events[0]["failing"])
 	eq(t, "failing", string(b), `["acceptance"]`)
+}
+
+func checkUnsupportedBuilder(t *testing.T, e *env, id, output string) {
+	t.Helper()
+	facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
+	eq(t, "resume status", facts["resume_status"], any("unsupported"))
+	why, err := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+	if err != nil || why == "" {
+		t.Fatalf("missing refusal from stored checkpoint: %q %v", why, err)
+	}
+	contains(t, "refusal", output, why)
+	contains(t, "recovery", output, "inspect the preserved candidate or start a fresh Build")
+	if strings.Contains(output, "kogen intent resume ") {
+		t.Errorf("unsupported resume in stop: %s", output)
+	}
+	index := e.jsonFile(filepath.Join(e.root, ".kogen/local/completion.json"))
+	eq(t, "resume candidates", len(index["resume"].([]any)), 0)
+	eq(t, "inspect candidates", len(index["inspect"].([]any)), 1)
 }
