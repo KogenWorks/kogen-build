@@ -296,6 +296,8 @@ func TestWholeIntentRedFeedbackEndsWithTheFinishReminder(t *testing.T) {
 
 // currentBuilderPrompt updates only the deliberately changed policy in frozen request fixtures.
 func currentBuilderPrompt(s string) string {
+	s = strings.ReplaceAll(s, "write_file, finish and report_blocker", "write_file, finish, report_blocker and cannot_edit")
+	s = strings.ReplaceAll(s, "Plain blocked text does not stop the Build.", "If you cannot make a required edit (for example, a file is too large to rewrite safely or a tool prevents the edit), call cannot_edit with a concrete reason and affected paths so the Build stops immediately instead of repeating rounds. Plain blocked text does not stop the Build.")
 	const old = "Kogen owns the complete acceptance/project gate at finish; avoid duplicating that whole gate in shell."
 	const replacement = "Never run the project\x27s complete test suite or the whole gate, because Kogen runs it at finish; run only focused tests of the files being changed."
 	const next = "- Implement exactly what the Intent asks."

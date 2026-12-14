@@ -208,6 +208,76 @@ func (b *Attempt) reportBlocker(args map[string]any, call tools.Call) (string, e
 const invalidBlockerMessage = "invalid blocker: supply exactly nonempty unique current protected paths, reason and observed evidence strings; " +
 	"no write permission is granted; continue ordinary implementation repairs"
 
+const invalidCannotEditMessage = "invalid cannot_edit: supply a nonempty reason string and optional unique nonempty paths"
+
+func (b *Attempt) cannotEdit(args map[string]any, call tools.Call) (string, error) {
+	paths, reason, ok := validCannotEdit(args)
+	if !ok {
+		return invalidCannotEditMessage, nil
+	}
+	if err := b.blockerCustody(); err != nil {
+		return "", err
+	}
+	rawPaths := make([]any, len(paths))
+	for i, p := range paths {
+		rawPaths[i] = p
+	}
+	blocker := map[string]any{
+		"classification": "BUILDER-CANNOT-EDIT",
+		"paths":          rawPaths,
+		"reason":         reason,
+	}
+	b.Blocker = blocker
+	if err := b.Track(); err != nil {
+		return "", err
+	}
+	b.Run.Event(map[string]any{
+		"event": "tool_call", "call_id": call.CallID(), "name": CannotEditTool,
+		"arguments": provider.Fingerprint(call.Arguments), "result": "BUILDER-CANNOT-EDIT build_blocked",
+	})
+	b.Run.Event(map[string]any{"event": "builder_cannot_edit", "blocker": blocker})
+	e := sys.Fail("candidate", "build_blocked",
+		"BUILDER-CANNOT-EDIT: builder reported it cannot make a required edit; edits are left in place", 1)
+	if len(paths) > 0 {
+		e.Lines = []string{
+			"paths: " + strings.Join(paths, ", "),
+			"reason: " + tools.Cut(reason),
+		}
+	} else {
+		e.Lines = []string{"reason: " + tools.Cut(reason)}
+	}
+	return "", e
+}
+
+func validCannotEdit(args map[string]any) ([]string, string, bool) {
+	for k := range args {
+		if k != "reason" && k != "paths" {
+			return nil, "", false
+		}
+	}
+	reason, ok := args["reason"].(string)
+	if !ok || strings.TrimSpace(reason) == "" {
+		return nil, "", false
+	}
+	var out []string
+	if raw, has := args["paths"]; has && raw != nil {
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, "", false
+		}
+		seen := map[string]bool{}
+		for _, p := range list {
+			s, ok := p.(string)
+			if !ok || strings.TrimSpace(s) == "" || seen[s] {
+				return nil, "", false
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out, reason, true
+}
+
 // stopBlocked is the part of a valid blocker report shared by the native tool and external
 // executors: the guards, the record, the events and the build_blocked stop. It always returns
 // an error. recorded runs once the blocker is tracked, before the builder_blocker event.

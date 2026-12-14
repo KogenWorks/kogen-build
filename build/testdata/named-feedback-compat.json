@@ -81,6 +81,30 @@
     },
     "strict": false,
     "type": "function"
+   },
+   {
+    "description": "Stop the Build immediately when you cannot make an edit required by the Intent (for example, a file is too large to rewrite safely or a tool constraint prevents editing). Supply a concrete reason and any affected paths. Do not use this for ordinary test failures or missing-feature red that you can repair by editing.",
+    "name": "cannot_edit",
+    "parameters": {
+     "additionalProperties": false,
+     "properties": {
+      "paths": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "reason": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "reason"
+     ],
+     "type": "object"
+    },
+    "strict": false,
+    "type": "function"
    }
   ]
  }

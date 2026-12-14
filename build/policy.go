@@ -19,6 +19,7 @@ var promptFiles embed.FS
 const (
 	FinishTool        = "finish"
 	ReportBlockerTool = "report_blocker"
+	CannotEditTool    = "cannot_edit"
 )
 
 // SubmissionSchema is the JSON Schema of an external builder's structured final result, which
@@ -59,6 +60,10 @@ func builderDefinition(name string) map[string]any {
 		return toolFunction(name,
 			"Stop with a BUILDER-REPORTED protected-baseline contradiction. Supply concrete current protected file paths, the contradiction, and observed command/step/error evidence. Ordinary implementation failures or expected missing-feature red require repair, not a blocker. This never authorizes protected writes or skips a successful gate.",
 			map[string]any{"paths": policyStringList(), "reason": policyString(), "evidence": policyString()}, "paths", "reason", "evidence")
+	case CannotEditTool:
+		return toolFunction(name,
+			"Stop the Build immediately when you cannot make an edit required by the Intent (for example, a file is too large to rewrite safely or a tool constraint prevents editing). Supply a concrete reason and any affected paths. Do not use this for ordinary test failures or missing-feature red that you can repair by editing.",
+			map[string]any{"paths": policyStringList(), "reason": policyString()}, "reason")
 	case FinishTool:
 		return toolFunction(name,
 			"Say the implementation is complete. Kogen then runs the fixers and every check, and a reviewer reviews the code; failures come back to you.",

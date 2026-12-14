@@ -74,7 +74,7 @@ func TestPromptsAreByteEqualToTheElixirFunctions(t *testing.T) {
 // testdata/defs_golden.json, as parsed values.
 func TestDefinitionsMatchTheElixirDefinitions(t *testing.T) {
 	t.Parallel()
-	owned := []string{ReportBlockerTool, FinishTool}
+	owned := []string{ReportBlockerTool, CannotEditTool, FinishTool}
 	if *update {
 		defs := map[string]any{}
 		for _, name := range owned {

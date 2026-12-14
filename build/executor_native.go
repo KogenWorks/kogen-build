@@ -22,13 +22,13 @@ import (
 // The builder's tools: the file and command tools plus the two terminal tools.
 var (
 	builderTools = []string{"shell", "read_file", "view_image", "write_file"}
-	builderDefs  = []string{"shell", "read_file", "view_image", "write_file", "finish", "report_blocker"}
+	builderDefs  = []string{"shell", "read_file", "view_image", "write_file", "finish", "report_blocker", "cannot_edit"}
 )
 
 // builderDefinitions are the builder's tool definitions, the shell's with the executing tool's
-// own policy: the generic tools of builderTools, then finish and report_blocker.
+// own policy: the generic tools of builderTools, then finish, report_blocker and cannot_edit.
 func builderDefinitions(tl *tools.Tools) []any {
-	return slices.Concat(core.ShellDefinitions(tl, builderTools), agent.AsAny(BuilderToolDefinitions(FinishTool, ReportBlockerTool)))
+	return slices.Concat(core.ShellDefinitions(tl, builderTools), agent.AsAny(BuilderToolDefinitions(FinishTool, ReportBlockerTool, CannotEditTool)))
 }
 
 // nativeExecutor is the default build executor (docs/executor-contract.md): Kogen's own
@@ -197,6 +197,13 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 					out, err := writer.CallContext(ctx, call)
 					return loop.Handled{Handled: true, Output: out}, err
 				}
+			}
+			if call.Name == CannotEditTool {
+				text, err := b.cannotEdit(call.Args(), call)
+				if err != nil {
+					return loop.Handled{}, err
+				}
+				return loop.Handled{Handled: true, Output: tools.Output{Text: text}}, nil
 			}
 			if call.Name != ReportBlockerTool {
 				return loop.Handled{}, nil
