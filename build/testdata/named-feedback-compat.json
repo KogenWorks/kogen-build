@@ -1,5 +1,5 @@
 {
- "feedback": "Goal not reached. Unmet items:\n- failed: First (line 2)\n- failed: Second (line 5)",
+ "feedback": "Goal not reached. Unmet items:\n- failed: First (line 2)\nacceptance.feature line 3: Given the fixture is available\n- failed: Second (line 5)\nacceptance.feature line 6: Then the acceptance check passes",
  "request": {
   "input": [
    {

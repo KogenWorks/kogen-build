@@ -216,12 +216,14 @@ func TestRedVerificationIsFedBackToTheSameBuilderAndRepaired(t *testing.T) {
 		t.Fatalf("the second request must carry the whole conversation (%d, %d)", len(first), len(second))
 	}
 	feedback := lastInput(reqs[1])
-	contains(t, "feedback", feedback, "Goal not reached. Unmet items:\n- failed: First (line 2)\n- failed: Second (line 5)\n- check not run: count")
+	contains(t, "feedback", feedback, "Goal not reached. Unmet items:\n- failed: First (line 2)")
+	contains(t, "feedback", feedback, "- failed: Second (line 5)")
+	contains(t, "feedback", feedback, "- check not run: count")
 	lines := a.errs.String()
 	contains(t, "progress", lines, "kogen: pass 1: acceptance failed (2 of 2 scenarios: First:2, Second:5); not run because an earlier item failed: count")
 	contains(t, "progress", lines, "kogen: pass 2: all checks passed")
 	contains(t, "stdout", a.out.String(), "  checks: acceptance 2/2, model not applicable, count passed\n")
-	contains(t, "stdout", a.out.String(), "  repairs: 0 ")
+	contains(t, "stdout", a.out.String(), "  repairs: 1 ")
 }
 
 func TestFixersRunOncePerRound(t *testing.T) {

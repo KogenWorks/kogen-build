@@ -78,18 +78,18 @@ func goalFailures(pass verify.Pass) []string {
 	if pass.Green && len(pass.NotRun) == 0 && len(pass.Failing) == 0 && !slices.ContainsFunc(slices.Concat(pass.Setup, pass.Checks), func(c verify.CommandResult) bool { return c.Status != 0 }) {
 		return nil
 	}
-	list := missingAcceptanceItems(pass)
+	list := problemItems(pass)
 	for _, check := range pass.NotRun {
-		list = append(list, "check not run: "+check)
+		list = append(list, "check not run: "+check+" (not run because an earlier item failed)")
 	}
 	for _, c := range pass.Setup {
 		if c.Status != 0 {
-			list = append(list, "failed setup "+c.Name+" ("+c.Command+"), exit status "+strconv.Itoa(c.Status)+":\n"+tools.Cut(c.Output))
+			list = append(list, "failed setup "+c.Name+" ("+c.Command+"), exit status "+strconv.Itoa(c.Status)+":\n"+tools.Cut(mask(verify.Tail(c.Output, 60))))
 		}
 	}
 	for _, c := range pass.Checks {
 		if c.Status != 0 {
-			list = append(list, "failed check "+c.Name+" ("+c.Command+"):\n"+tools.Cut(c.Output))
+			list = append(list, "failed check "+c.Name+" ("+c.Command+"):\n"+tools.Cut(mask(verify.Tail(c.Output, 60))))
 		}
 	}
 	if len(list) == 0 {
@@ -101,11 +101,41 @@ func goalFailures(pass verify.Pass) []string {
 	return list
 }
 
+var mask = (*verify.Redactor)(nil).Redact
+
 func hostFailed(pass verify.Pass) bool {
 	return slices.ContainsFunc(pass.Checks, func(r verify.CommandResult) bool {
 		_, ok := verify.EnvFailure(r)
 		return ok
 	})
+}
+
+func problemItems(pass verify.Pass) []string {
+	var list []string
+	add := func(prefix string, problems []string) {
+		for _, p := range problems {
+			list = append(list, prefix+tools.Cut(mask(p)))
+		}
+	}
+	if a := pass.Acceptance; a != nil && len(a.Problems) > 0 {
+		add("", a.Problems)
+	} else {
+		list = missingAcceptanceItems(pass)
+	}
+	if pass.Model.Failed() {
+		add("model: ", pass.Model.Problems)
+	}
+	for _, m := range pass.MaintainedModels {
+		if m.Result.Failed() {
+			add("model "+m.Path+": ", m.Result.Problems)
+		}
+	}
+	for _, f := range pass.MaintainedFeatures {
+		if f.Result != nil {
+			add("feature "+f.Path+": ", f.Result.Problems)
+		}
+	}
+	return list
 }
 
 func (b *Attempt) diffSoFar() string {

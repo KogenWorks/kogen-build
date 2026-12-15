@@ -142,3 +142,18 @@ func TestGoalReusesThePassOfAnUnchangedTree(t *testing.T) {
 	eq(t, "goal checks", len(eventsNamed(e.events(id), "goal_pass")), 3)
 	eq(t, "passes", e.result(id)["passes"], any(float64(2)))
 }
+
+func TestGoalItemsCarryFailureDetail(t *testing.T) {
+	t.Parallel()
+	pass := verify.Pass{
+		Clean:      true,
+		Acceptance: &verify.Acceptance{Status: 1, Problems: []string{"failed: Odd numbers (line 8): AssertionError: expected 3", "exit 1 with all scenarios passed"}},
+		Checks:     []verify.CommandResult{{Name: "go-test", Command: "go test", Status: 1, Output: "--- FAIL\nAssertionError: expected 3\n"}},
+	}
+	got := strings.Join(goalFailures(pass), "\n")
+	for _, want := range []string{"AssertionError: expected 3", "exit 1 with all scenarios passed", "failed check go-test"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("unmet list lacks %q: %s", want, got)
+		}
+	}
+}

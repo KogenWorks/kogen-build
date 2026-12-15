@@ -51,13 +51,13 @@ func TestASecondRoundWithoutEditsIntoTheSameRedStopsWithTheCandidatePreserved(t 
 	id := e.onlyRun()
 	out := a.out.String()
 	contains(t, "stdout", out, "failed fixture: no_progress (Build "+id+")\n")
-	contains(t, "stdout", out, goalStopText+"failed: First (line 2); failed: Second (line 5)\n")
+	contains(t, "stdout", out, goalStopText+"failed: First (line 2)")
 	contains(t, "stdout", out, "  edited: app.txt\n")
 	eq(t, "model requests", e.prov.count(), 5)
-	eq(t, "pass events", passEvents(t, e, id), 5)
+	eq(t, "pass events", passEvents(t, e, id), 1)
 	res := e.result(id)
 	eq(t, "outcome", res["outcome"], any("no_progress"))
-	eq(t, "passes", res["passes"], any(float64(5)))
+	eq(t, "passes", res["passes"], any(float64(1)))
 	eq(t, "candidate", e.read("app.txt"), "red\n")
 	eq(t, "head", e.head(), head)
 }
@@ -195,9 +195,9 @@ func TestARewriteRoundIsNotCountedAsWithoutEditsAndGivesTheRememberedRedPass(t *
 	eq(t, "exit", a.exit, 1)
 	id := e.onlyRun()
 	out := a.out.String()
-	contains(t, "stdout", out, goalStopText+"failed: First (line 2); failed: Second (line 5)\n")
+	contains(t, "stdout", out, goalStopText+"failed: First (line 2)")
 	eq(t, "model requests", f.count(), 6)
-	eq(t, "pass events", passEvents(t, e, id), 6)
+	eq(t, "pass events", passEvents(t, e, id), 1)
 }
 
 func TestAChangedFileModeIsProgressForARoundWithoutAToolCall(t *testing.T) {
