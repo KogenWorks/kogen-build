@@ -132,6 +132,7 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 		Terminal:    []string{FinishTool},
 	}
 	var base []any // the round's input after replay, as the stage validation sees it
+	var turn []any
 	var usages []api.Usage
 	hooks := loop.Hooks{
 		BeforeRequest: func(ctx context.Context, input []any) error {
@@ -145,6 +146,7 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 				return err
 			}
 			base = slices.Concat(sent, tools.Replay(resp.Items))
+			turn = nil
 			usages = append(usages, loop.UsageOf(resp))
 			return nil
 		},
@@ -208,6 +210,9 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 			return loop.Handled{Handled: true, Output: tools.Output{Text: text}}, nil
 		},
 		AfterCall: func(ctx context.Context, call tools.Call, out tools.Output, terminal bool, input []any) error {
+			if !terminal {
+				turn = slices.Concat(input, []any{call.Output(out)})
+			}
 			if call.Name == "write_file" || call.Name == "replace_text" {
 				b.noEdit.wrote = true
 			}
@@ -266,7 +271,12 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 	}
 	if b.goalActive() {
 		rd.Instructions = promptFile("goal-builder")
-		g, err := b.goalLoop(rd, role, hooks, func() []any { return base })
+		g, err := b.goalLoop(rd, role, hooks, func() []any {
+			if turn != nil {
+				return turn
+			}
+			return base
+		})
 		if err != nil {
 			return executor.RoundResult{}, err
 		}

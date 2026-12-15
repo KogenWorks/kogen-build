@@ -19,10 +19,11 @@ func (b *Attempt) goalActive() bool {
 }
 
 func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
-	if b.Continuation.Request {
-		if err := b.Save(Continuation{Stage: StageBuilder, Input: base}); err != nil {
-			return nil, err
-		}
+	if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: base}); err != nil {
+		return nil, err
+	}
+	if err := verify.Fix(ctx, b.s, b.verifyInput(b.Pass)); err != nil {
+		return nil, err
 	}
 	if b.StageProgress != nil && b.StageProgress.Phase == phaseStage {
 		feedback, landed, err := b.stageGate(ctx)

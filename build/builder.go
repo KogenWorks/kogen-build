@@ -307,8 +307,10 @@ func (b *Attempt) roundEnd(ctx context.Context) (feedback string, landed bool, e
 			return "", false, err
 		}
 	}
-	if err := verify.Fix(ctx, b.s, in); err != nil {
-		return "", false, err
+	if !b.goalActive() {
+		if err := verify.Fix(ctx, b.s, in); err != nil {
+			return "", false, err
+		}
 	}
 
 	notice, check, err := b.noEditRound(stage)
