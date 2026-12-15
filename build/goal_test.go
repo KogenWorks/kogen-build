@@ -128,3 +128,17 @@ func TestGoalGreenRunRecordsExactlyOneVerificationPass(t *testing.T) {
 	eq(t, "passes", e.result(id)["passes"], any(float64(1)))
 	eq(t, "pass events", len(eventsNamed(e.events(id), "pass")), 1)
 }
+
+func TestGoalReusesThePassOfAnUnchangedTree(t *testing.T) {
+	t.Parallel()
+	e := newGoalEnv(t)
+	e.prov.then(says("one."), says("two."))
+	e.prov.then(landScript(e.prov)...)
+	a := e.build()
+	if a.exit != 0 {
+		t.Fatalf("exit %d %s", a.exit, a.shown())
+	}
+	id := e.onlyRun()
+	eq(t, "goal checks", len(eventsNamed(e.events(id), "goal_pass")), 3)
+	eq(t, "passes", e.result(id)["passes"], any(float64(2)))
+}

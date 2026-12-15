@@ -22,6 +22,16 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 	if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: base}); err != nil {
 		return nil, err
 	}
+	if last := b.goalPass; last != nil && (b.StageProgress == nil || b.StageProgress.Phase != phaseStage) {
+		tree, err := snapshotTree(b.repo, b.Start, b.Excluded)
+		if err != nil {
+			return nil, err
+		}
+		if tree == last.Tree && !hostFailed(*last) {
+			b.LastPass = last
+			return b.goalList(*last)
+		}
+	}
 	if err := verify.Fix(ctx, b.s, b.verifyInput(b.Pass)); err != nil {
 		return nil, err
 	}
@@ -40,6 +50,11 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	b.goalPass = &pass
+	return b.goalList(pass)
+}
+
+func (b *Attempt) goalList(pass verify.Pass) ([]string, error) {
 	if err := b.hostOrBaseStop(pass); err != nil {
 		return nil, err
 	}
@@ -84,6 +99,13 @@ func goalFailures(pass verify.Pass) []string {
 		list = []string{"verification is not green"}
 	}
 	return list
+}
+
+func hostFailed(pass verify.Pass) bool {
+	return slices.ContainsFunc(pass.Checks, func(r verify.CommandResult) bool {
+		_, ok := verify.EnvFailure(r)
+		return ok
+	})
 }
 
 func (b *Attempt) diffSoFar() string {

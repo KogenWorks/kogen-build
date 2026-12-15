@@ -45,6 +45,7 @@ type Attempt struct {
 	State
 	reviewReceipt  map[string]any
 	greenGoal      *verify.Pass
+	goalPass       *verify.Pass
 	goalLanded     bool
 	reviewDecision string
 	reviewEvidence any

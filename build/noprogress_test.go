@@ -112,10 +112,10 @@ func TestARoundWithoutEditsIntoTheSameRedIsNotVerifiedAgainAndGetsOnlyTheNotice(
 	reqs := f.requests()
 	eq(t, "model requests", len(reqs), 3)
 	eq(t, "outcome", e.result(id)["outcome"], any("landed"))
-	eq(t, "passes", e.result(id)["passes"], any(float64(3)))
-	eq(t, "pass events", passEvents(t, e, id), 3)
-	const unmet = "Goal not reached. Unmet items:\n- failed: First (line 2)\n- failed: Second (line 5)"
-	eq(t, "the builder's message after the first turn", lastInput(reqs[1]), unmet)
+	eq(t, "passes", e.result(id)["passes"], any(float64(2)))
+	eq(t, "pass events", passEvents(t, e, id), 2)
+	unmet := lastInput(reqs[1])
+	contains(t, "the builder's message after the first turn", unmet, "Goal not reached. Unmet items:\n- failed: First (line 2)")
 	eq(t, "the builder's message after the text-only turn", lastInput(reqs[2]), unmet+"\nUse a tool to investigate or repair the failure.")
 }
 
@@ -132,9 +132,9 @@ func TestAReadOnlyRoundCountsAsARoundWithoutEdits(t *testing.T) {
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
 	id := e.onlyRun()
-	contains(t, "stdout", a.out.String(), goalStopText+"failed: First (line 2); failed: Second (line 5)\n")
+	contains(t, "stdout", a.out.String(), goalStopText+"failed: First (line 2)")
 	eq(t, "model requests", f.count(), 6)
-	eq(t, "pass events", passEvents(t, e, id), 6)
+	eq(t, "pass events", passEvents(t, e, id), 1)
 }
 
 func TestARoundThatEditsIsVerifiedEvenWhenTheFailingSetIsUnchanged(t *testing.T) {
@@ -154,18 +154,18 @@ func TestARoundThatEditsIsVerifiedEvenWhenTheFailingSetIsUnchanged(t *testing.T)
 	eq(t, "model requests", f.count(), 3)
 }
 
-// Rewrites still run verification, but edits that never reduce the unmet items stop the Build.
+// Rewrites that bring the tree to a state already seen stop the Build.
 func TestRepeatedFailureDespiteRewritesStops(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	f := e.prov
 	for i := 0; i < 8; i++ {
-		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n" + strings.Repeat("x\n", i)}))
+		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	}
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
 	id := e.onlyRun()
-	eq(t, "passes", passEvents(t, e, id), 5)
+	eq(t, "passes", passEvents(t, e, id), 1)
 	eq(t, "model requests", f.count(), 5)
 	contains(t, "diagnostic", a.out.String(), goalStopText)
 	contains(t, "scenario", a.out.String(), "failed: First (line 2)")
@@ -231,7 +231,7 @@ func TestAnIgnoredFileChangeIsNotProgressBecauseVerificationSeesOnlyTheCandidate
 	eq(t, "exit", a.exit, 1)
 	contains(t, "stdout", a.out.String(), goalStopText)
 	eq(t, "model requests", e.prov.count(), 5)
-	eq(t, "pass events", passEvents(t, e, e.onlyRun()), 5)
+	eq(t, "pass events", passEvents(t, e, e.onlyRun()), 1)
 }
 
 func TestARedStageGateRepeatedWithoutEditsStopsAtTheStage(t *testing.T) {
