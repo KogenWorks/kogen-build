@@ -1,0 +1,111 @@
+package build
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-executor/core"
+	"github.com/KogenAI/kogen-loop/loop"
+	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-loop/tools"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+func (b *Attempt) goalActive() bool {
+	return b.ext == nil
+}
+
+func (b *Attempt) runGoal(ctx context.Context) ([]string, error) {
+	b.Pass++
+	if err := b.Track(); err != nil {
+		return nil, err
+	}
+	pass, err := b.verifyProgress(ctx, b.verifyInput(b.Pass))
+	if err != nil {
+		return nil, err
+	}
+	if err := b.Track(); err != nil {
+		return nil, err
+	}
+	list := goalFailures(pass)
+	b.Run.Event(map[string]any{"event": "goal_pass", "pass": pass.N, "tree": pass.Tree, "unmet": core.NonNil(list)})
+	return list, nil
+}
+
+func goalFailures(pass verify.Pass) []string {
+	if !pass.Clean || len(pass.Moved) != 0 {
+		return []string{"Verification changed the worktree. Restore a stable tree and run all checks again."}
+	}
+	if pass.Green && len(pass.NotRun) == 0 && len(pass.Failing) == 0 && !slices.ContainsFunc(pass.Checks, func(c verify.CommandResult) bool { return c.Status != 0 }) {
+		return nil
+	}
+	list := missingAcceptanceItems(pass)
+	for _, check := range pass.NotRun {
+		list = append(list, "check not run: "+check)
+	}
+	for _, c := range pass.Checks {
+		if c.Status != 0 {
+			list = append(list, "failed check "+c.Name+" ("+c.Command+"):\n"+tools.Cut(c.Output))
+		}
+	}
+	if len(list) == 0 {
+		list = slices.Clone(pass.Failing)
+	}
+	if len(list) == 0 {
+		list = []string{"verification is not green"}
+	}
+	return list
+}
+
+func (b *Attempt) diffSoFar() string {
+	tree, err := snapshotTree(b.checkRepo(), b.Start, b.Excluded)
+	if err != nil {
+		return "(diff unavailable: " + err.Error() + ")"
+	}
+	diff, err := b.repo.OK("diff", "--no-color", b.Start, tree)
+	if err != nil {
+		return "(diff unavailable: " + err.Error() + ")"
+	}
+	const limit = 48 << 10
+	if len(diff) > limit {
+		stat, _ := b.repo.OK("diff", "--no-color", "--stat", b.Start, tree)
+		diff = diff[:limit] + "\n... diff cut; the files are in the working tree. Changed files:\n" + stat
+	}
+	return diff
+}
+
+func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks) (*loop.GoalLoop, error) {
+	brief, err := b.brief()
+	if err != nil {
+		return nil, err
+	}
+	g := &loop.GoalLoop{
+		Round:     rd,
+		Requester: attemptRequester{b, role},
+		Hooks:     hooks,
+		Goal: func(ctx context.Context) ([]string, error) {
+			return b.runGoal(ctx)
+		},
+		Tree: func(ctx context.Context) (string, error) {
+			return snapshotTree(b.checkRepo(), b.Start, b.Excluded)
+		},
+		Diff: func(ctx context.Context) (string, error) {
+			return b.diffSoFar(), nil
+		},
+		Intent: brief.Dynamic,
+	}
+	return g, nil
+}
+
+func (b *Attempt) goalEnd(res loop.GoalResult) error {
+	b.Run.Event(map[string]any{"event": "goal_result", "outcome": string(res.Outcome), "turns": res.Turns, "conversations": res.Conversations, "unmet": core.NonNil(res.Unmet)})
+	switch res.Outcome {
+	case loop.GoalUnchanged:
+		e := sys.Fail("candidate", "no_progress", "the goal remains unmet after repeated actions, messages or edits without progress; edits are left in place", 1)
+		e.Lines = []string{"unmet: " + strings.Join(res.Unmet, "; ")}
+		return e
+	}
+	return nil
+}

@@ -264,6 +264,25 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 			return nil
 		},
 	}
+	if b.goalActive() {
+		rd.Instructions = promptFile("goal-builder")
+		g, err := b.goalLoop(rd, role, hooks)
+		if err != nil {
+			return executor.RoundResult{}, err
+		}
+		gr, err := g.Run(ctx, input)
+		if err != nil {
+			return executor.RoundResult{}, n.stop(ctx, err)
+		}
+		n.input, n.finish = gr.Input, nil
+		if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: n.input}); err != nil {
+			return executor.RoundResult{}, err
+		}
+		if err := b.goalEnd(gr); err != nil {
+			return executor.RoundResult{}, err
+		}
+		return executor.RoundResult{Ending: executor.EndFinish, Usage: executorUsage(loop.SumUsage(usages...), nil), Handle: n.Handle(), Claim: "goal reached: all checks pass on a stable tree"}, nil
+	}
 	res, err := loop.Run(ctx, rd, input, attemptRequester{b, role}, hooks)
 	if err != nil {
 		return executor.RoundResult{}, n.stop(ctx, err)

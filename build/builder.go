@@ -73,6 +73,10 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			". Materialize those files at their exact paths with their original modes. Do not edit the proposal or any other protected file. Build verifies the resulting configuration before independent Review.\n\n"
 	}
 	featurePath := project.FeaturePath(b.Slug)
+	notice := reuseExistingTestsNotice
+	if b.goalActive() {
+		notice = strings.Replace(notice, "Then call finish so Kogen's", "Kogen's", 1)
+	}
 	stable := project.SourceMessage(b.SourceProvenance) + "\n\n" +
 		"# Intent: " + b.intent.Title + "\n\n" +
 		"```markdown\n" + b.intent.Text + "```\n\n" +
@@ -89,7 +93,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		"checks: " + strings.Join(checks, "; ") + "\n" +
 		"acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n\n" +
 		"# Changing existing code and tests\n\n" +
-		reuseExistingTestsNotice + "\n\n" +
+		notice + "\n\n" +
 		transition +
 		"# Protected paths\n\n" +
 		protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
@@ -425,7 +429,11 @@ func (b *Attempt) verifyAndReview(ctx context.Context, builderPass bool) (string
 	if err != nil || landed {
 		return feedback, landed, err
 	}
-	return feedback + "\n\n" + finishReminder, false, nil
+	reminder := finishReminder
+	if b.goalActive() {
+		reminder = strings.Replace(reminder, "finish means", "done means", 1)
+	}
+	return feedback + "\n\n" + reminder, false, nil
 }
 
 // ---- resume of a conversation stage ----
