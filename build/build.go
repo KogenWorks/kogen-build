@@ -44,6 +44,7 @@ type ResumeInput struct {
 type Attempt struct {
 	State
 	reviewReceipt  map[string]any
+	greenGoal      *verify.Pass
 	reviewDecision string
 	reviewEvidence any
 
@@ -831,6 +832,12 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	}
 	if err := b.historyIntact(tree); err != nil {
 		return verify.Pass{}, err
+	}
+	if green := b.greenGoal; green != nil {
+		b.greenGoal = nil
+		if green.Tree == tree {
+			return *green, nil
+		}
 	}
 	models, err := maintainedModels(b.Root)
 	if err != nil {

@@ -1,10 +1,12 @@
 package build
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -29,4 +31,92 @@ func TestGoalRequiresEveryCheckGreen(t *testing.T) {
 	if len(got) != 2 || !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "check not run: vet") }) {
 		t.Fatalf("all unmet results go back together: %v", got)
 	}
+}
+
+func newGoalEnv(t *testing.T) *env {
+	return newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{{Name: "gate", Run: "grep -q candidate app.txt"}}
+	})
+}
+
+func requestsText(e *env) []string {
+	var out []string
+	for _, r := range e.prov.requests() {
+		b, _ := json.Marshal(r["input"])
+		out = append(out, string(b))
+	}
+	return out
+}
+
+func TestGoalTextOnlyTurnGetsTheUnmetListBack(t *testing.T) {
+	t.Parallel()
+	e := newGoalEnv(t)
+	e.prov.then(says("I am thinking."))
+	e.prov.then(landScript(e.prov)...)
+	a := e.build()
+	if a.exit != 0 {
+		t.Fatalf("exit %d %s", a.exit, a.shown())
+	}
+	reqs := requestsText(e)
+	if len(reqs) < 2 || !strings.Contains(reqs[1], "Goal not reached. Unmet items:") || !strings.Contains(reqs[1], "failed check gate") {
+		t.Fatalf("second request lacks the unmet list (%d requests)", len(reqs))
+	}
+}
+
+func TestGoalRecoversOnceFreshThenStopsWithoutSuccess(t *testing.T) {
+	t.Parallel()
+	e := newGoalEnv(t)
+	e.prov.then(sayings(30)...)
+	a := e.build()
+	if a.exit != 1 {
+		t.Fatalf("exit %d %s", a.exit, a.shown())
+	}
+	id := e.onlyRun()
+	eq(t, "outcome", e.result(id)["outcome"], any("no_progress"))
+	fresh := 0
+	for _, r := range requestsText(e) {
+		if strings.Contains(r, "Diff so far:") && !strings.Contains(r, "Pass remains red") {
+			fresh++
+		}
+	}
+	eq(t, "fresh conversations", fresh, 1)
+	if n := e.prov.count(); n > 8 {
+		t.Fatalf("%d requests, want a bounded number", n)
+	}
+	ev := eventsNamed(e.events(id), "goal_result")
+	if len(ev) != 1 || ev[0]["conversations"] != float64(2) || ev[0]["outcome"] != "unchanged" {
+		t.Fatalf("goal_result %v", ev)
+	}
+}
+
+func TestGoalUsageIsSummedAcrossConversations(t *testing.T) {
+	t.Parallel()
+	e := newGoalEnv(t)
+	e.prov.then(sayings(3)...)
+	e.prov.then(landScript(e.prov)...)
+	a := e.build()
+	if a.exit != 0 {
+		t.Fatalf("exit %d %s", a.exit, a.shown())
+	}
+	ev := eventsNamed(e.events(e.onlyRun()), "goal_result")
+	if len(ev) != 1 || ev[0]["conversations"] != float64(2) {
+		t.Fatalf("goal_result %v", ev)
+	}
+	usage := e.result(e.onlyRun())["usage"].(map[string]any)
+	if usage["input"] != float64(e.prov.count()) {
+		t.Fatalf("usage input %v over %d requests", usage["input"], e.prov.count())
+	}
+}
+
+func TestGoalGreenRunRecordsExactlyOneVerificationPass(t *testing.T) {
+	t.Parallel()
+	e := newGoalEnv(t)
+	e.prov.then(landScript(e.prov)...)
+	a := e.build()
+	if a.exit != 0 {
+		t.Fatalf("exit %d %s", a.exit, a.shown())
+	}
+	id := e.onlyRun()
+	eq(t, "passes", e.result(id)["passes"], any(float64(1)))
+	eq(t, "pass events", len(eventsNamed(e.events(id), "pass")), 1)
 }

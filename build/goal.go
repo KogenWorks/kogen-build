@@ -27,6 +27,10 @@ func (b *Attempt) runGoal(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	list := goalFailures(pass)
+	b.greenGoal = nil
+	if len(list) == 0 {
+		b.greenGoal = &pass
+	}
 	b.Run.Event(map[string]any{"event": "goal_pass", "pass": pass.N, "tree": pass.Tree, "unmet": core.NonNil(list)})
 	return list, nil
 }
