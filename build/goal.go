@@ -3,6 +3,7 @@ package build
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/KogenAI/kogen-coordinator/project"
@@ -31,12 +32,17 @@ func goalFailures(pass verify.Pass) []string {
 	if !pass.Clean || len(pass.Moved) != 0 {
 		return []string{"Verification changed the worktree. Restore a stable tree and run all checks again."}
 	}
-	if pass.Green && len(pass.NotRun) == 0 && len(pass.Failing) == 0 && !slices.ContainsFunc(pass.Checks, func(c verify.CommandResult) bool { return c.Status != 0 }) {
+	if pass.Green && len(pass.NotRun) == 0 && len(pass.Failing) == 0 && !slices.ContainsFunc(slices.Concat(pass.Setup, pass.Checks), func(c verify.CommandResult) bool { return c.Status != 0 }) {
 		return nil
 	}
 	list := missingAcceptanceItems(pass)
 	for _, check := range pass.NotRun {
 		list = append(list, "check not run: "+check)
+	}
+	for _, c := range pass.Setup {
+		if c.Status != 0 {
+			list = append(list, "failed setup "+c.Name+" ("+c.Command+"), exit status "+strconv.Itoa(c.Status)+":\n"+tools.Cut(c.Output))
+		}
 	}
 	for _, c := range pass.Checks {
 		if c.Status != 0 {
