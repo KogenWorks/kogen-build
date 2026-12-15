@@ -18,15 +18,8 @@ func (b *Attempt) goalActive() bool {
 }
 
 func (b *Attempt) runGoal(ctx context.Context) ([]string, error) {
-	b.Pass++
-	if err := b.Track(); err != nil {
-		return nil, err
-	}
-	pass, err := b.verifyProgress(ctx, b.verifyInput(b.Pass))
+	pass, err := b.Verify(ctx)
 	if err != nil {
-		return nil, err
-	}
-	if err := b.Track(); err != nil {
 		return nil, err
 	}
 	list := goalFailures(pass)
