@@ -14,10 +14,6 @@ import (
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
-func (b *Attempt) goalActive() bool {
-	return b.ext == nil
-}
-
 func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 	if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: base}); err != nil {
 		return nil, err

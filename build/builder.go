@@ -74,7 +74,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	}
 	featurePath := project.FeaturePath(b.Slug)
 	notice := reuseExistingTestsNotice
-	if b.goalActive() {
+	if b.ext == nil {
 		notice = strings.Replace(notice, "Then call finish so Kogen's", "Kogen's", 1)
 	}
 	stable := project.SourceMessage(b.SourceProvenance) + "\n\n" +
@@ -307,7 +307,7 @@ func (b *Attempt) roundEnd(ctx context.Context) (feedback string, landed bool, e
 			return "", false, err
 		}
 	}
-	if !b.goalActive() {
+	if b.ext != nil {
 		if err := verify.Fix(ctx, b.s, in); err != nil {
 			return "", false, err
 		}
@@ -435,7 +435,7 @@ func (b *Attempt) verifyAndReview(ctx context.Context, builderPass bool) (string
 		return feedback, landed, err
 	}
 	reminder := finishReminder
-	if b.goalActive() {
+	if b.ext == nil {
 		reminder = strings.Replace(reminder, "finish means", "done means", 1)
 	}
 	return feedback + "\n\n" + reminder, false, nil

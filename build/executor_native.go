@@ -19,16 +19,10 @@ import (
 	"github.com/KogenAI/kogen-loop/tools"
 )
 
-// The builder's tools: the file and command tools plus the two terminal tools.
-var (
-	builderTools = []string{"shell", "read_file", "view_image", "write_file", "replace_text"}
-	builderDefs  = []string{"shell", "read_file", "view_image", "write_file", "replace_text", "finish", "report_blocker"}
-)
+var builderTools = []string{"shell", "read_file", "view_image", "write_file", "replace_text"}
 
-// builderDefinitions are the builder's tool definitions, the shell's with the executing tool's
-// own policy: the generic tools of builderTools, then finish and report_blocker.
 func builderDefinitions(tl *tools.Tools) []any {
-	return slices.Concat(core.ShellDefinitions(tl, builderTools), agent.AsAny(BuilderToolDefinitions(FinishTool, ReportBlockerTool)))
+	return slices.Concat(core.ShellDefinitions(tl, builderTools), agent.AsAny(BuilderToolDefinitions(ReportBlockerTool)))
 }
 
 // nativeExecutor is the default build executor (docs/executor-contract.md): Kogen's own
@@ -107,9 +101,6 @@ func (r attemptRequester) Request(ctx context.Context, q loop.Request) (*provide
 	return r.b.Request(ctx, RequestSpec{Owner: q.Owner, Role: r.role, Instructions: q.Instructions, Input: q.Input, Tools: q.Tools})
 }
 
-// Round runs one builder round: the builder's requests and the tool calls it asks for, until
-// it finishes or answers without a tool call. The round's end is the builder's claim; the
-// fixers, verification and review are the Build's (drive).
 func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.RoundResult, error) {
 	b := n.b
 	var input []any
@@ -126,7 +117,7 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 	role := b.Config.Models["build"]
 	tl := &tools.Tools{Root: b.Root, Session: b.s, Repo: agent.Git(b.repo), Enabled: builderTools, Protected: b.Baseline, Excluded: b.Excluded, ShellAfter: b.deps.shellAfter}
 	rd := loop.Round{
-		Owner: "build", Role: providerRole(role), Instructions: BuilderInstructions(),
+		Owner: "build", Role: providerRole(role), Instructions: promptFile("goal-builder"),
 		Definitions: builderDefinitions(tl),
 		Tools:       tl,
 		Terminal:    []string{FinishTool},
@@ -269,52 +260,27 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 			return nil
 		},
 	}
-	if b.goalActive() {
-		rd.Instructions = promptFile("goal-builder")
-		g, err := b.goalLoop(rd, role, hooks, func() []any {
-			if turn != nil {
-				return turn
-			}
-			return base
-		})
-		if err != nil {
-			return executor.RoundResult{}, err
+	g, err := b.goalLoop(rd, role, hooks, func() []any {
+		if turn != nil {
+			return turn
 		}
-		gr, err := g.Run(ctx, input)
-		if err != nil {
-			return executor.RoundResult{}, n.stop(ctx, err)
-		}
-		n.input, n.finish = gr.Input, nil
-		if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: n.input}); err != nil {
-			return executor.RoundResult{}, err
-		}
-		if err := b.goalEnd(gr); err != nil {
-			return executor.RoundResult{}, err
-		}
-		return executor.RoundResult{Ending: executor.EndFinish, Usage: executorUsage(loop.SumUsage(usages...), nil), Handle: n.Handle(), Claim: "goal reached: all checks pass on a stable tree"}, nil
+		return base
+	})
+	if err != nil {
+		return executor.RoundResult{}, err
 	}
-	res, err := loop.Run(ctx, rd, input, attemptRequester{b, role}, hooks)
+	gr, err := g.Run(ctx, input)
 	if err != nil {
 		return executor.RoundResult{}, n.stop(ctx, err)
 	}
-	n.input, n.finish = res.Input, nil
-	if res.Terminal != nil {
-		n.finish = res.Terminal.Item
-	}
-	if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: n.input, Finish: n.finish}); err != nil {
+	n.input, n.finish = gr.Input, nil
+	if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: n.input}); err != nil {
 		return executor.RoundResult{}, err
 	}
-	out := executor.RoundResult{Ending: executor.EndNoCall, Usage: executorUsage(loop.SumUsage(usages...), res.Response), Handle: n.Handle()}
-	claim := finalText(res.Response)
-	if res.Terminal != nil {
-		out.Ending = executor.EndFinish
-		claim = res.Terminal.Arguments
-		if summary, ok := res.Terminal.Args()["summary"].(string); ok {
-			claim = summary
-		}
+	if err := b.goalEnd(gr); err != nil {
+		return executor.RoundResult{}, err
 	}
-	out.Claim = tools.Cut(claim)
-	return out, nil
+	return executor.RoundResult{Ending: executor.EndFinish, Usage: executorUsage(loop.SumUsage(usages...)), Handle: n.Handle(), Claim: "goal reached: all checks pass on a stable tree"}, nil
 }
 
 // stop is the error a round ends with. A cancelled round is an interrupt or the deadline
@@ -339,36 +305,6 @@ func (n *nativeSession) stop(ctx context.Context, err error) error {
 }
 
 // executorUsage is a round's provider-reported usage as the executor contract states it.
-func executorUsage(u api.Usage, last *provider.Response) executor.Usage {
-	out := executor.Usage{Input: u.Input, Cached: u.Cached, Output: u.Output, Reasoning: u.Reasoning, State: u.State, Source: executor.UsageProvider}
-	if last != nil {
-		out.Model = last.Model
-	}
-	return out
-}
-
-// finalText is the text of the answers in a response (the claim of a round that ended
-// without a tool call).
-func finalText(resp *provider.Response) string {
-	if resp == nil {
-		return ""
-	}
-	var text string
-	for _, it := range resp.Items {
-		if it["type"] != "message" {
-			continue
-		}
-		content, _ := it["content"].([]any)
-		for _, c := range content {
-			if part, ok := c.(map[string]any); ok && part["type"] == "output_text" {
-				if t, ok := part["text"].(string); ok {
-					if text != "" {
-						text += "\n"
-					}
-					text += t
-				}
-			}
-		}
-	}
-	return text
+func executorUsage(u api.Usage) executor.Usage {
+	return executor.Usage{Input: u.Input, Cached: u.Cached, Output: u.Output, Reasoning: u.Reasoning, State: u.State, Source: executor.UsageProvider}
 }

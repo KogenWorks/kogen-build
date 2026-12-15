@@ -46,8 +46,7 @@ A use is every identifier in kogen-build's own non-test Go code (the packages `b
 `pkg.Name`, or to a method or field of one of its named types, named `pkg.Type.Member` by the type
 that declares the member. Import aliases, type aliases and re-exports (`build/core_names.go`) and
 members reached through returned values and struct fields are therefore counted. The uses were
-listed per dependency and package with this go/types listing (583 at HEAD: 133 kogen-coordinator,
-137 kogen-executor, 138 kogen-loop, 104 kogen-review, 71 kogen-verification) and compared with
+listed per dependency and package with this go/types listing and compared with
 the identifiers each suite's tests name inside their bodies, using the same go/types resolution.
 The inventory below holds one row per use, under its suite: the use and the tests whose bodies name
 it (the tests that assert it, and any that only arrange another assertion with it).
@@ -345,6 +344,22 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `api.Usage.Output` | TestLoopUsageOfAndSumUsage |
 | `api.Usage.Reasoning` | TestLoopUsageOfAndSumUsage |
 | `api.Usage.State` | TestLoopUsageOfAndSumUsage |
+| `loop.GoalLoop` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunStopsWithTheErrorUnchanged, TestLoopRunTerminalNamesAreTheRounds, TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalLoop.Diff` | TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalLoop.Goal` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunStopsWithTheErrorUnchanged, TestLoopRunTerminalNamesAreTheRounds, TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalLoop.Hooks` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunStopsWithTheErrorUnchanged, TestLoopRunTerminalNamesAreTheRounds |
+| `loop.GoalLoop.Intent` | TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalLoop.Requester` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunStopsWithTheErrorUnchanged, TestLoopRunTerminalNamesAreTheRounds, TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalLoop.Round` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunStopsWithTheErrorUnchanged, TestLoopRunTerminalNamesAreTheRounds, TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalLoop.Run` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunStopsWithTheErrorUnchanged, TestLoopRunTerminalNamesAreTheRounds, TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalLoop.Tree` | TestGoalUnchangedAfterRepeatedAnswers |
+| `loop.GoalResult` | TestLoopRunEngineOrderAndHookArguments |
+| `loop.GoalResult.Conversations` | TestGoalUnchangedAfterRepeatedAnswers, TestLoopRunEngineOrderAndHookArguments |
+| `loop.GoalResult.Input` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunSentInputIsWhatTheRequesterReturned |
+| `loop.GoalResult.Outcome` | TestGoalUnchangedAfterRepeatedAnswers, TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunTerminalNamesAreTheRounds |
+| `loop.GoalResult.Turns` | TestGoalUnchangedAfterRepeatedAnswers, TestLoopRunEngineOrderAndHookArguments |
+| `loop.GoalResult.Unmet` | TestGoalUnchangedAfterRepeatedAnswers, TestLoopRunEngineOrderAndHookArguments |
+| `loop.GoalUnchanged` | TestGoalUnchangedAfterRepeatedAnswers |
 | `loop.Handled` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunStopsWithTheErrorUnchanged |
 | `loop.Handled.Handled` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunStopsWithTheErrorUnchanged |
 | `loop.Handled.Output` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunStopsWithTheErrorUnchanged |
@@ -359,9 +374,6 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `loop.Request.Instructions` | TestLoopRunEngineOrderAndHookArguments |
 | `loop.Request.Owner` | TestLoopRunEngineOrderAndHookArguments |
 | `loop.Request.Tools` | TestLoopRunEngineOrderAndHookArguments |
-| `loop.Result.Input` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunSentInputIsWhatTheRequesterReturned |
-| `loop.Result.Response` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunSentInputIsWhatTheRequesterReturned |
-| `loop.Result.Terminal` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunTerminalNamesAreTheRounds |
 | `loop.Round` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunStopsTheProcessGroupsOfTheRound |
 | `loop.Round.Definitions` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunStopsTheProcessGroupsOfTheRound |
 | `loop.Round.Instructions` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunStopsTheProcessGroupsOfTheRound |
@@ -369,7 +381,6 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `loop.Round.Role` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunStopsTheProcessGroupsOfTheRound |
 | `loop.Round.Terminal` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunTerminalNamesAreTheRounds |
 | `loop.Round.Tools` | TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunStopsTheProcessGroupsOfTheRound |
-| `loop.Run` | TestLoopHandledCallIsAnsweredNotRun, TestLoopRunEngineOrderAndHookArguments, TestLoopRunReturnsTheInterruptOfAShellCall, TestLoopRunSentInputIsWhatTheRequesterReturned, TestLoopRunStopsTheProcessGroupsOfTheRound, TestLoopRunStopsWithTheErrorUnchanged, TestLoopRunTerminalNamesAreTheRounds |
 | `loop.SumUsage` | TestLoopUsageOfAndSumUsage |
 | `loop.UsageOf` | TestLoopUsageOfAndSumUsage |
 | `provider.Cache` | TestProviderCacheKeepsConversationStates, TestProviderClientBodyOfARequest |
