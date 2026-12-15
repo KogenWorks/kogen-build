@@ -100,12 +100,7 @@ func TestNamedFeedbackBuilderRepair(t *testing.T) {
 		// The correction is chosen from the feedback the first round received.
 		func(w http.ResponseWriter, r *http.Request) {
 			reqs := e.prov.requests()
-			var feedback string
-			for _, o := range toolOutputsOf(reqs[len(reqs)-1]) {
-				if strings.HasPrefix(o, "Verification pass 1 is not green.") {
-					feedback = o
-				}
-			}
+			feedback := lastInput(reqs[len(reqs)-1])
 			m := missing.FindStringSubmatch(feedback)
 			if m == nil {
 				t.Errorf("the feedback names no missing test:\n%s", feedback)
@@ -123,12 +118,7 @@ func TestNamedFeedbackBuilderRepair(t *testing.T) {
 	res := e.result(e.onlyRun())
 	eq(t, "passes", res["passes"], any(float64(2)))
 	eq(t, "repairs", res["repairs"], any(float64(1)))
-	var feedback string
-	for _, o := range e.prov.toolOutputs() {
-		if strings.HasPrefix(o, "Verification pass 1 is not green.") {
-			feedback = o
-		}
-	}
+	feedback := lastInput(e.prov.requests()[1])
 	for _, part := range []string{
 		"required tests that did not run",
 		"TestWidgetBehaves: did not run (no tests to run)",
