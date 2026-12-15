@@ -2,6 +2,7 @@ package build
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -138,8 +139,7 @@ func TestOtherIntentsStayOutOfTheCandidateAndTheCommit(t *testing.T) {
 	e.write(".kogen/intents/staged/notes.md", "an untracked sibling\n")
 	f := e.prov
 	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-		"write_file", map[string]any{"path": ".kogen/intents/staged/late.md", "content": "created during the Build\n"},
-		"finish", map[string]any{"summary": "done"}))
+		"write_file", map[string]any{"path": ".kogen/intents/staged/late.md", "content": "created during the Build\n"}))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
@@ -195,7 +195,7 @@ func TestAProviderFailureLeavesEditsAndRestoresTheIndexAndResumes(t *testing.T) 
 	e := newEnv(t)
 	e.stageOtherIntent()
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
 		failure(400, "invalid_request_error", "stop"))
 	index := e.state()["index"]
 	a := e.build()
@@ -206,7 +206,7 @@ func TestAProviderFailureLeavesEditsAndRestoresTheIndexAndResumes(t *testing.T) 
 	contains(t, "stdout", out, "provider/refused: ")
 	contains(t, "stdout", out, "  edited: app.txt\n")
 	eq(t, "index", e.state()["index"], index)
-	eq(t, "app.txt", e.read("app.txt"), "candidate\n")
+	eq(t, "app.txt", e.read("app.txt"), "red\n")
 	res := e.result(id)
 	eq(t, "outcome", res["outcome"], any("refused"))
 	pf, _ := res["provider_failure"].(map[string]any)
@@ -220,7 +220,7 @@ func TestAProviderFailureLeavesEditsAndRestoresTheIndexAndResumes(t *testing.T) 
 	last := attempts[len(attempts)-1]["provider"].(map[string]any)
 	eq(t, "failed attempt outcome", last["outcome"], any("failed"))
 	// The provider failure is resumable: the same conversation continues and lands.
-	f.then(f.calls("finish", map[string]any{"summary": "done"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	r := e.resume(id)
 	if r.exit != 0 {
 		t.Fatalf("exit %d\n%s", r.exit, r.shown())
@@ -330,7 +330,7 @@ func TestCleanVerificationOfTheCandidateFeedsBackWhatChanged(t *testing.T) {
 	})
 	f := e.prov
 	opened := make(chan struct{})
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}), hang(opened))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}), hang(opened))
 	a, done := e.start()
 	<-opened
 	a.s.Interrupt("SIGINT")
@@ -341,14 +341,9 @@ func TestCleanVerificationOfTheCandidateFeedsBackWhatChanged(t *testing.T) {
 	if len(still) != 1 || still[0] != "setup-1" {
 		t.Fatalf("still_failing %v", still)
 	}
-	found := false
-	for _, o := range f.toolOutputs() {
-		if strings.Contains(o, "exit status 17") && strings.Contains(o, "clean-setup-failure") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("outputs %q", f.toolOutputs())
+	sent := fmt.Sprint(f.requests())
+	if !strings.Contains(sent, "exit status 17") || !strings.Contains(sent, "clean-setup-failure") {
+		t.Fatalf("requests %s", sent)
 	}
 	contains(t, "stdout", a.out.String(), "  still failing: setup-1\n")
 	eq(t, "passes", res["passes"], any(float64(1)))
@@ -362,7 +357,7 @@ func TestChecksThatChangeTheCandidateCannotCertifyAPass(t *testing.T) {
 	})
 	f := e.prov
 	opened := make(chan struct{})
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}), hang(opened))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}), hang(opened))
 	a, done := e.start()
 	<-opened
 	a.s.Interrupt("SIGINT")
@@ -379,14 +374,8 @@ func TestChecksThatChangeTheCandidateCannotCertifyAPass(t *testing.T) {
 	if !found {
 		t.Fatalf("still_failing %v", still)
 	}
-	found = false
-	for _, o := range f.toolOutputs() {
-		if strings.Contains(o, "files changed while checks ran: app.txt") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("outputs %q", f.toolOutputs())
+	if sent := fmt.Sprint(f.requests()); !strings.Contains(sent, "Verification changed the worktree. Restore a stable tree and run all checks again.") {
+		t.Fatalf("requests %s", sent)
 	}
 }
 
@@ -460,9 +449,9 @@ func TestASecondShellEditOfAnAcceptanceFileInTheSameAttemptIsRefused(t *testing.
 	before := e.head()
 	edit := map[string]any{"command": "printf changed >> " + stepsFile}
 	f.then(
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "shell", edit),
 		f.calls("shell", edit),
-		f.calls("shell", edit),
-		f.calls("finish", map[string]any{"summary": "done"}))
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
 	contains(t, "feedback", strings.Join(f.toolOutputs(), "\n"), "acceptance files cannot be edited")

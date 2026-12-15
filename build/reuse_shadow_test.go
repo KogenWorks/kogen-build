@@ -60,7 +60,7 @@ func TestReuseShadowTakesOneSnapshotPerBaseline(t *testing.T) {
 		project.Check{Name: "a", Run: `echo a >> "$KBO_LOG"`},
 		project.Check{Name: "b", Run: `echo b >> "$KBO_LOG"`},
 		project.Check{Name: "c", Run: `echo c >> "$KBO_LOG"`})
-	e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+	e.prov.then(prose("done"))
 	e.build()
 	id := e.onlyRun()
 	if calls < 1 || calls > 2 {
@@ -78,7 +78,7 @@ func TestReuseShadowTakesOneSnapshotPerBaseline(t *testing.T) {
 // pass receipt for each check the pass ran; the event of a check without receipt agrees.
 func TestReuseShadowReceiptsAndEvent(t *testing.T) {
 	e, _ := shadowChecks(t)
-	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}))
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	e.build()
 	id := e.onlyRun()
 	ev := reuseShadowEventFor(t, e, id, "a")
@@ -187,7 +187,7 @@ func TestReuseShadowUnavailableOncePerRunLog(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(e.root, ".git", reuseReceiptFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}))
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	e.build()
 	id := e.onlyRun()
 	eq(t, "outcome", e.result(id)["outcome"], any("landed"))
@@ -270,7 +270,7 @@ func TestBaselineHostAndReceiptShareSnapshot(t *testing.T) {
 	}
 	t.Cleanup(func() { newReuseSnapshot = old })
 	e, _ := reuseEnv(t, project.Check{Name: "unit", Run: `echo unit >> "$KBO_LOG"`})
-	e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+	e.prov.then(prose("done"))
 	if a := e.build(); a.exit != 0 {
 		t.Fatalf("first build: %s", a.shown())
 	}

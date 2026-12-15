@@ -87,7 +87,7 @@ func TestUnmovedScopedFeedback(t *testing.T) {
 		t.Fatalf("requests: %d", len(req))
 	}
 	first, second := lastInput(req[1]), lastInput(req[2])
-	if strings.Contains(first, "Failing set did not move") || !strings.HasPrefix(second, "Failing set did not move for 2 consecutive red passes. Last round changed: unrelated.txt.") || !strings.Contains(second, "Stage foundation failed; remain at this stage.") {
+	if strings.Contains(first, "Failing set did not move") || !strings.Contains(second, "Failing set did not move for 2 consecutive red passes. Last round changed: unrelated.txt.") || !strings.Contains(second, "Stage foundation failed; remain at this stage.") {
 		t.Fatalf("first %s\nsecond %s", first, second)
 	}
 }

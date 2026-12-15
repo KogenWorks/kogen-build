@@ -204,8 +204,7 @@ func TestMarkedCommitResumeKeepsTheVerifiedProtectedTree(t *testing.T) {
 	}
 	e.failingSigner()
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": project.ConfigPath, "content": after},
-		"finish", map[string]any{"summary": "done"}), submit(f, "approve"))
+	f.then(f.calls("write_file", map[string]any{"path": project.ConfigPath, "content": after}), submit(f, "approve"))
 	start := e.head()
 	var outcome Outcome
 	built := e.reviewed(func(in *Input) { in.Outcome = &outcome })

@@ -33,7 +33,7 @@ func TestCompletedToolsProgressDuringNativeRound(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"two", "none"} {
 		t.Run(mode, func(t *testing.T) {
-			e := newEnv(t)
+			e := newEnv(t, unmetUntilCandidate)
 			e.credentials()
 			s, _, _ := e.session()
 			out := &progressBuffer{}

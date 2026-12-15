@@ -27,10 +27,16 @@ func stagePlanText(first []string) string {
 // copy fails (a fresh copy is made for every pass).
 func stagedEnv(t *testing.T, checks []string, whole ...project.Check) (*env, string) {
 	t.Helper()
+	return stagedEnvFixing(t, checks, nil, whole...)
+}
+
+func stagedEnvFixing(t *testing.T, checks []string, fix []string, whole ...project.Check) (*env, string) {
+	t.Helper()
 	trace := filepath.Join(t.TempDir(), "setup-trace")
 	setup := "test ! -f .kogen/local/warm || exit 26; touch .kogen/local/warm; printf '%s\\n' \"$PWD\" >> " + shellQuote(trace)
 	e := newEnv(t, func(c *project.Config) {
 		c.Setup = []string{setup}
+		c.Fix = fix
 		c.Checks = whole
 	})
 	md := filepath.Join(e.root, project.IntentMDPath(testSlug))
@@ -88,15 +94,15 @@ func TestStageScratchMutationsAreRedOrderedRedStopsCommandsAndMilestoneCustodySu
 	t.Parallel()
 	// ExUnit: test/integration/stages_test.exs: stage scratch mutations are red, ordered red stops commands, fresh setup and milestone custody survive Resume
 	checks := []string{
-		"if grep -qx mutate app.txt; then printf 'scratch mutation\\n' > app.txt; fi; if grep -qx red app.txt; then echo scoped-red; exit 23; fi",
+		"if grep -qx mutate app.txt; then printf 'scratch mutation\\n' > app.txt; fi; if grep -qx stagered app.txt; then echo scoped-red; exit 23; fi",
 		"echo later-command",
 	}
 	e, trace := stagedEnv(t, checks)
 	f := e.prov
 	f.then(
-		f.calls(stageWrite(f, "mutate")...), f.calls(stageFinish()...),
-		f.calls(stageWrite(f, "red")...), f.calls(stageFinish()...),
-		f.calls(stageWrite(f, "ready")...), f.calls(stageFinish()...),
+		f.calls(stageWrite(f, "mutate")...),
+		f.calls(stageWrite(f, "stagered")...),
+		f.calls(stageWrite(f, "ready")...),
 		refused(),
 	)
 	a := e.build()
@@ -120,7 +126,6 @@ func TestStageScratchMutationsAreRedOrderedRedStopsCommandsAndMilestoneCustodySu
 	eq(t, "progress", state["stage_progress"], any(wantProgress))
 	eq(t, "envelope progress", doc["stage_progress"], any(wantProgress))
 	eq(t, "app", e.read("app.txt"), "ready\n")
-	// The setup ran in the checkout once and in a fresh copy for each of the three stage passes.
 	eq(t, "setup runs", traceLines(t, trace), 4)
 	facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
 	eq(t, "inspect progress", facts["stage_progress"], any(wantProgress))
@@ -165,7 +170,7 @@ func TestStageScratchMutationsAreRedOrderedRedStopsCommandsAndMilestoneCustodySu
 	if err := os.WriteFile(e.runPath(id, "checkpoint.json"), originalCheckpoint, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.then(f.calls(stageFinish()...), submit(f, "approve"))
+	f.then(f.calls(stageWrite(f, "surface")...), submit(f, "approve"))
 	r := e.resumeReviewed(id)
 	if r.exit != 0 {
 		t.Fatalf("exit %d\n%s\n%s", r.exit, r.shown(), r.errs.String())
@@ -176,7 +181,6 @@ func TestStageScratchMutationsAreRedOrderedRedStopsCommandsAndMilestoneCustodySu
 	if string(now) != string(originalResult) {
 		t.Fatal("the stopped result changed")
 	}
-	// A fresh copy for the surface pass and one for the final pass.
 	eq(t, "setup runs after resume", traceLines(t, trace), 6)
 	if _, err := os.Stat(filepath.Join(e.root, ".kogen/local/warm")); err != nil {
 		t.Fatal("the checkout's own setup run is gone")
@@ -229,9 +233,9 @@ func stagePhaseRefused(t *testing.T, e *env, trace string, phases ...string) (st
 func TestResumeRefusesPhaseClaimsInconsistentWithFinalWorkReviewerOwnershipOrLanding(t *testing.T) {
 	t.Parallel()
 	// ExUnit: test/integration/stages_test.exs: Resume refuses phase claims inconsistent with final work, reviewer ownership or landing
-	e, trace := stagedEnv(t, []string{"true"}, project.Check{Name: "whole", Run: "! grep -qx broken app.txt"})
+	e, trace := stagedEnvFixing(t, []string{"true"}, []string{"if grep -qx trigger app.txt; then printf 'broken\\n' > app.txt; fi"}, project.Check{Name: "whole", Run: "! grep -qx broken app.txt"})
 	f := e.prov
-	f.then(f.calls(stageWrite(f, "broken")...), f.calls(stageFinish()...), f.calls(stageFinish()...), refused())
+	f.then(f.calls(stageWrite(f, "trigger")...), f.calls(stageWrite(f, "trigger")...), refused())
 	if a := e.build(); a.exit != 4 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
@@ -239,7 +243,7 @@ func TestResumeRefusesPhaseClaimsInconsistentWithFinalWorkReviewerOwnershipOrLan
 	eq(t, "final phase", state["stage_progress"].(map[string]any)["phase"], any("final"))
 	eq(t, "final stage", state["continuation"].(map[string]any)["stage"], any("builder"))
 
-	f.then(f.calls(stageWrite(f, "ready")...), f.calls(stageFinish()...), refused())
+	f.then(f.calls(stageWrite(f, "ready")...), refused())
 	if r := e.resumeReviewed(id); r.exit != 4 {
 		t.Fatalf("exit %d\n%s", r.exit, r.shown())
 	}
@@ -265,7 +269,7 @@ func TestInterruptingAStageGateRetainsNoCompletedEvidenceAndResumeRerunsSetupAnd
 	quoted := shellQuote(marker)
 	e, trace := stagedEnv(t, []string{"if ! test -f " + quoted + "; then touch " + quoted + "; sleep 600; fi", "echo complete"})
 	f := e.prov
-	f.then(f.calls(stageWrite(f, "candidate")...), f.calls(stageFinish()...), refused())
+	f.then(f.calls(stageWrite(f, "candidate")...), refused())
 	a, done := e.start()
 	t.Cleanup(func() { a.s.Interrupt("SIGINT"); <-done })
 	waitForRunning(t, marker, done, a)
@@ -327,7 +331,7 @@ func TestAnUnstagedBuildKeepsNoStageState(t *testing.T) {
 	// ExUnit: test/kogen/stages_test.exs: absent plan is unchanged
 	e := newEnv(t)
 	f := e.prov
-	f.then(f.calls(stageFinish()...))
+	f.then(prose("done"))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
@@ -355,7 +359,7 @@ func TestAStagedBuildGivesTheBuilderItsNavigationAndKeepsInstructionsFrozen(t *t
 	// ExUnit: test/integration/stages_test.exs (navigation reaches the builder in the opening message and with each passed stage)
 	e, _ := stagedEnv(t, []string{"true"})
 	f := e.prov
-	f.then(f.calls(stageWrite(f, "one")...), f.calls(stageFinish()...), f.calls(stageFinish()...), submit(f, "approve"))
+	f.then(f.calls(stageWrite(f, "one")...), f.calls(stageWrite(f, "two")...), submit(f, "approve"))
 	a := e.reviewed()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s\n%s", a.exit, a.shown(), a.errs.String())
@@ -366,25 +370,20 @@ func TestAStagedBuildGivesTheBuilderItsNavigationAndKeepsInstructionsFrozen(t *t
 	contains(t, "opening", opening, "Active stage 1/2: ")
 	var instructions []string
 	for _, req := range reqs {
-		if requestInstructions(req) == BuilderInstructions() {
+		if requestInstructions(req) != reviewerInstructions() {
 			instructions = append(instructions, requestInstructions(req))
 		}
 	}
-	if len(instructions) < 3 {
+	if len(instructions) < 2 {
 		t.Fatalf("builder requests %d", len(instructions))
 	}
 	for _, in := range instructions {
 		eq(t, "instructions", in, instructions[0])
 	}
-	// The next stage's navigation answers the builder's finish call.
-	var passed string
-	for _, out := range f.toolOutputs() {
-		if strings.HasPrefix(out, "Stage foundation passed. Continue the next stage. ") {
-			passed = out
-		}
-	}
-	if passed == "" {
-		t.Fatalf("no navigation answer in %q", f.toolOutputs())
+	// The next stage's navigation reaches the builder as its next message.
+	passed := lastInput(reqs[1])
+	if !strings.Contains(passed, "Stage foundation passed. Continue the next stage. ") {
+		t.Fatalf("no navigation in %q", passed)
 	}
 	contains(t, "answer", passed, `"active":"surface"`)
 	contains(t, "answer", passed, "Historical stage evidence: ")

@@ -96,7 +96,7 @@ func runCombo(t *testing.T, e *env, c extCombo, d *Diagnostic, sourceHow string)
 			}
 			script = append(script, "shell", map[string]any{"command": cmd})
 		}
-		script = append(script, "write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": builderSentinel})
+		script = append(script, "write_file", map[string]any{"path": "app.txt", "content": "candidate\n"})
 		e.prov.then(e.prov.calls(script...))
 	}
 	if !c.extReview {
@@ -559,7 +559,7 @@ func TestContextExternalNativeBytes(t *testing.T) {
 	}
 	for _, parts := range golden {
 		for part, text := range parts {
-			parts[part] = currentBuilderPrompt(withoutLineupFile(text))
+			parts[part] = withoutLineupFile(text)
 		}
 	}
 	d := diagnosticOf()

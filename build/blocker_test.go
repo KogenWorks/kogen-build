@@ -66,18 +66,15 @@ func TestABuilderReportedProtectedContradictionStopsBeforeLaterCallsOrGates(t *t
 	e := newEnv(t, failingCheck(stepsFile), func(c *project.Config) { c.Fix = []string{"echo ran >> " + marker} })
 	report := blockerReport(stepsFile)
 	f := e.prov
-	// The first round ends in a finish: the fixer runs and pass 1 is red, naming the protected
+	// The first round ends: the fixer runs and pass 1 is red, naming the protected
 	// step file. The claim of the second round is backed by that pass.
 	f.then(
 		f.calls("write_file", map[string]any{"path": "app.txt", "content": "A\n"},
-			"shell", map[string]any{"command": "echo 'fixture requires mutually exclusive B' >&2; exit 1"},
-			"finish", map[string]any{"summary": "implemented A"}),
+			"shell", map[string]any{"command": "echo 'fixture requires mutually exclusive B' >&2; exit 1"}),
 		sse(
-			f.call("finish", map[string]any{"summary": "earlier finish must not start gates"}),
 			f.call("report_blocker", report),
 			f.call("write_file", map[string]any{"path": "late.txt", "content": "must not run"}),
 			f.call("shell", map[string]any{"command": "touch late-shell"}),
-			f.call("finish", map[string]any{"summary": "must not verify"}),
 		),
 	)
 	before := e.authority()
@@ -116,7 +113,7 @@ func TestABuilderReportedProtectedContradictionStopsBeforeLaterCallsOrGates(t *t
 			t.Fatalf("%s exists", p)
 		}
 	}
-	// Only the first round's end ran the fixer and a pass; the claim's finish did not.
+	// Only the first goal pass ran the fixer; the claim did not.
 	ran, _ := os.ReadFile(marker)
 	eq(t, "fixer runs", string(ran), "ran\n")
 	res := e.result(id)
@@ -149,7 +146,9 @@ func TestABuilderReportedProtectedContradictionStopsBeforeLaterCallsOrGates(t *t
 func TestMalformedEmptyAndUnprotectedBlockerReportsGrantNoWrites(t *testing.T) {
 	t.Parallel()
 	// ExUnit: test/integration/builder_blocker_test.exs: LOOP-7 malformed, empty and unprotected blocker reports return feedback and grant no writes
-	e := newEnv(t)
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = append(c.Checks, project.Check{Name: "implementation", Run: "grep -q ordinary app.txt"})
+	})
 	f := e.prov
 	report := blockerReport(stepsFile)
 	invalid := []map[string]any{
@@ -166,8 +165,7 @@ func TestMalformedEmptyAndUnprotectedBlockerReportsGrantNoWrites(t *testing.T) {
 	}
 	f.then(
 		f.calls("write_file", map[string]any{"path": stepsFile, "content": "forbidden"}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "ordinary implementation\n"}),
-		f.calls("finish", map[string]any{"summary": "ready"}))
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "ordinary implementation\n"}))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
@@ -242,15 +240,18 @@ func TestAnUnbackedBlockerClaimGivesFeedbackAndTheBuildContinues(t *testing.T) {
 			e := newEnv(t, redCheck(c.named))
 			f := e.prov
 			if c.red {
-				f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "red"}))
+				f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 			}
-			claim := f.calls("report_blocker", blockerReport(stepsFile))
+			claim := f.calls("report_blocker", blockerReport(stepsFile), "write_file", map[string]any{"path": "app.txt", "content": "red\n"})
+			if c.red {
+				claim = f.calls("report_blocker", blockerReport(stepsFile))
+			}
 			if c.edit {
-				claim = f.calls("write_file", map[string]any{"path": "app.txt", "content": "edited\n"}, "report_blocker", blockerReport(stepsFile))
+				claim = f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\nedited\n"}, "report_blocker", blockerReport(stepsFile))
 			}
 			f.then(
 				claim,
-				f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}))
+				f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 			a := e.build()
 			if a.exit != 0 {
 				t.Fatalf("exit %d\n%s", a.exit, a.shown())
@@ -340,9 +341,8 @@ func TestTheFirstShellEditOfAnAcceptanceFileIsRestoredAndTheBuildIsTold(t *testi
 	f := e.prov
 	before := e.head()
 	f.then(
-		f.calls("shell", map[string]any{"command": "printf changed >> " + stepsFile}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-			"finish", map[string]any{"summary": "done"}))
+		f.calls("shell", map[string]any{"command": "printf changed >> " + stepsFile}, "write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
@@ -362,9 +362,8 @@ func TestAnAcceptanceFileAddedByShellIsRemovedAndNamed(t *testing.T) {
 	f := e.prov
 	added := ".kogen/intents/" + testSlug + "/extra.txt"
 	f.then(
-		f.calls("shell", map[string]any{"command": "printf note > " + added}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-			"finish", map[string]any{"summary": "done"}))
+		f.calls("shell", map[string]any{"command": "printf note > " + added}, "write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())

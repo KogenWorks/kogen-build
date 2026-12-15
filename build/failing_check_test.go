@@ -77,8 +77,7 @@ func TestFailingCheckBuildRepair(t *testing.T) {
 	})
 	e.committing(map[string]string{"count.txt": "       0\n"})
 	f := e.prov
-	f.then(f.calls("shell", map[string]any{"command": "sed 's/^ *//' count.txt > count.trim && mv count.trim count.txt"},
-		"finish", map[string]any{"summary": "trimmed the padded zero"}))
+	f.then(f.calls("shell", map[string]any{"command": "sed 's/^ *//' count.txt > count.trim && mv count.trim count.txt"}))
 	f.then(submit(f, "approve"))
 	start := e.head()
 	a := e.reviewed()
@@ -137,7 +136,7 @@ func TestFailingCheckBuildEvidence(t *testing.T) {
 	f := e.prov
 	// The first round edits something else; the provider then refuses, which stops the Build
 	// resumably with the red verification as its last result.
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "unrelated\n"}, "finish", map[string]any{"summary": "edited app"}), refused())
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "unrelated\n"}), refused())
 	a := e.reviewed()
 	if a.exit != 4 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
@@ -206,8 +205,8 @@ func TestFailingCheckBuildEvidence(t *testing.T) {
 	// An explicit resume keeps the baseline and continues the same builder: the second round
 	// repairs only the first check (the second is now what fails), the third repairs both.
 	f.then(
-		f.calls("write_file", map[string]any{"path": "flags.txt", "content": "first=ok\nsecond=bad\n"}, "finish", map[string]any{"summary": "first"}),
-		f.calls("write_file", map[string]any{"path": "flags.txt", "content": "first=ok\nsecond=ok\n"}, "finish", map[string]any{"summary": "both"}),
+		f.calls("write_file", map[string]any{"path": "flags.txt", "content": "first=ok\nsecond=bad\n"}),
+		f.calls("write_file", map[string]any{"path": "flags.txt", "content": "first=ok\nsecond=ok\n"}),
 		submit(f, "approve"),
 	)
 	start := e.head()
@@ -263,7 +262,7 @@ func TestFailingCheckBuildUnrelated(t *testing.T) {
 	})
 	e.committing(map[string]string{"flags.txt": "bad\n"})
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "requested edit\n"}, "finish", map[string]any{"summary": "requested edit"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "requested edit\n"}))
 	f.then(sayings(5)...)
 	start := e.head()
 	a := e.reviewed()
@@ -305,7 +304,7 @@ func TestFailingCheckBuildRegression(t *testing.T) {
 	e.committing(map[string]string{"flags.txt": "guard=ok\n"})
 	f := e.prov
 	// The repair of the failing check removes what the formerly green one needs.
-	f.then(f.calls("write_file", map[string]any{"path": "flags.txt", "content": "old=ok\n"}, "finish", map[string]any{"summary": "repaired old"}))
+	f.then(f.calls("write_file", map[string]any{"path": "flags.txt", "content": "old=ok\n"}))
 	f.then(sayings(5)...)
 	start := e.head()
 	a := e.reviewed()

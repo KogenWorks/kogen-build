@@ -11,7 +11,7 @@ import (
 func TestCorrectionRefusesLandedBuild(t *testing.T) {
 	e := newEnv(t)
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "done"}), submit(f, "approve"))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}), submit(f, "approve"))
 	a := e.build()
 	eq(t, "landed exit", a.exit, 0)
 	id := e.onlyRun()
@@ -30,7 +30,8 @@ func TestCorrectionRunsChecksAgainForUnchangedTree(t *testing.T) {
 		c.Checks = []project.Check{{Name: "green", Run: "echo check >> " + shellQuote(filepath.Join(logs, "checks"))}, {Name: "red", Run: "test -f " + shellQuote(filepath.Join(logs, "ready"))}}
 	})
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "first"}), says("No change."), says("Still no change."))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}))
+	f.then(sayings(8)...)
 	eq(t, "stop", e.build().exit, 1)
 	id := e.onlyRun()
 	eq(t, "outcome", e.result(id)["outcome"], any("no_progress"))
@@ -48,7 +49,7 @@ func TestCorrectionRunsChecksAgainForUnchangedTree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logs, "ready"), []byte("yes"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.then(submit(f, "approve"))
+	f.replace(submit(f, "approve"))
 	code, err := in.ExecuteCorrection(context.Background(), s, p)
 	if code != 0 || err != nil {
 		t.Fatalf("red correction: %d %v", code, err)

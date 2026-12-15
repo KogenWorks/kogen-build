@@ -16,16 +16,20 @@ import (
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
+func unmetUntilCandidate(c *project.Config) {
+	c.Checks = []project.Check{{Name: "candidate", Run: "grep -qx candidate app.txt"}}
+}
+
 func TestAConversationOverTheBudgetIsResetToALocalWorkingWindow(t *testing.T) {
 	t.Parallel()
 	// ExUnit: lib/kogen/working_context.ex prepare/6 (the 524288-byte request ceiling and the history archive)
-	e := newEnv(t)
+	e := newEnv(t, unmetUntilCandidate)
 	f := e.prov
 	big := map[string]any{"command": "head -c 20000 /dev/zero | tr '\\0' x"}
 	for i := 0; i < 40; i++ {
 		f.then(f.calls("shell", big))
 	}
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "finished after resets"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s\n%s", a.exit, a.shown(), a.errs)
@@ -87,7 +91,7 @@ func TestAConversationOverTheBudgetIsResetToALocalWorkingWindow(t *testing.T) {
 	eq(t, "version", reset["version"], any(float64(1)))
 	eq(t, "phase", reset["phase"], any("builder"))
 	checks := reset["checks"].(map[string]any)
-	eq(t, "checks status", checks["status"], any("not_run"))
+	eq(t, "checks status", checks["status"], any("failed"))
 	if reset["approval_sha256"] == "" || reset["candidate_tree"] == "" || reset["history"] == nil {
 		t.Fatalf("reset %v", reset)
 	}
@@ -101,7 +105,7 @@ func TestAConversationOverTheBudgetIsResetToALocalWorkingWindow(t *testing.T) {
 func TestAnArchivedWindowThatChangedIsRefused(t *testing.T) {
 	t.Parallel()
 	// ExUnit: lib/kogen/working_context.ex validate!/1 (history custody)
-	e := newEnv(t)
+	e := newEnv(t, unmetUntilCandidate)
 	f := e.prov
 	big := map[string]any{"command": "head -c 20000 /dev/zero | tr '\\0' x"}
 	// Each result reaches the model as 12302 bytes (the output is cut at a complete line), so the

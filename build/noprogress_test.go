@@ -1,8 +1,6 @@
 package build
 
 import (
-	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -29,6 +27,8 @@ func sayings(n int) []handler {
 	return h
 }
 
+const goalStopText = "candidate/no_progress: the goal remains unmet after repeated actions, messages or edits without progress; edits are left in place\n  unmet: "
+
 func passEvents(t *testing.T, e *env, id string) int {
 	t.Helper()
 	log, err := os.ReadFile(e.runPath(id, "log.jsonl"))
@@ -42,7 +42,7 @@ func TestASecondRoundWithoutEditsIntoTheSameRedStopsWithTheCandidatePreserved(t 
 	t.Parallel()
 	e := newEnv(t)
 	head := e.head()
-	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}))
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	e.prov.then(sayings(12)...)
 	a := e.build()
 	if a.exit != 1 || a.err != nil {
@@ -51,14 +51,13 @@ func TestASecondRoundWithoutEditsIntoTheSameRedStopsWithTheCandidatePreserved(t 
 	id := e.onlyRun()
 	out := a.out.String()
 	contains(t, "stdout", out, "failed fixture: no_progress (Build "+id+")\n")
-	contains(t, "stdout", out, "candidate/no_progress: no edits: round 3 made no edits after the builder was told round 2 made none; verification pass 1 is still red and was not run again; edits are left in place\n")
-	contains(t, "stdout", out, "  failing: acceptance\n  first failure: failed: First (line 2)\n  rounds without edits: 2 of 3\n")
+	contains(t, "stdout", out, goalStopText+"failed: First (line 2); failed: Second (line 5)\n")
 	contains(t, "stdout", out, "  edited: app.txt\n")
-	eq(t, "model requests", e.prov.count(), 3)
-	eq(t, "pass events", passEvents(t, e, id), 1)
+	eq(t, "model requests", e.prov.count(), 5)
+	eq(t, "pass events", passEvents(t, e, id), 5)
 	res := e.result(id)
 	eq(t, "outcome", res["outcome"], any("no_progress"))
-	eq(t, "passes", res["passes"], any(float64(1)))
+	eq(t, "passes", res["passes"], any(float64(5)))
 	eq(t, "candidate", e.read("app.txt"), "red\n")
 	eq(t, "head", e.head(), head)
 }
@@ -101,9 +100,9 @@ func TestARoundWithoutEditsIntoTheSameRedIsNotVerifiedAgainAndGetsOnlyTheNotice(
 	e := newEnv(t)
 	f := e.prov
 	f.then(
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
 		says("The round is complete."),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "the rest"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}),
 	)
 	a := e.build()
 	if a.exit != 0 {
@@ -113,13 +112,11 @@ func TestARoundWithoutEditsIntoTheSameRedIsNotVerifiedAgainAndGetsOnlyTheNotice(
 	reqs := f.requests()
 	eq(t, "model requests", len(reqs), 3)
 	eq(t, "outcome", e.result(id)["outcome"], any("landed"))
-	eq(t, "passes", e.result(id)["passes"], any(float64(2)))
-	eq(t, "pass events", passEvents(t, e, id), 2)
-	eq(t, "the builder's next message", lastInput(reqs[2]), noEditNoticeText)
-	if !strings.HasPrefix(lastInput(reqs[1]), "Verification pass 1 is not green.") {
-		t.Fatalf("the first red pass did not get the pass feedback:\n%s", lastInput(reqs[1]))
-	}
-	contains(t, "stderr", a.errs.String(), "kogen: round 2 made no edits; not verifying the tree of pass 1 again; asked the builder to edit toward failed: First (line 2) or report a protected-file blocker\n")
+	eq(t, "passes", e.result(id)["passes"], any(float64(3)))
+	eq(t, "pass events", passEvents(t, e, id), 3)
+	const unmet = "Goal not reached. Unmet items:\n- failed: First (line 2)\n- failed: Second (line 5)"
+	eq(t, "the builder's message after the first turn", lastInput(reqs[1]), unmet)
+	eq(t, "the builder's message after the text-only turn", lastInput(reqs[2]), unmet+"\nUse a tool to investigate or repair the failure.")
 }
 
 func TestAReadOnlyRoundCountsAsARoundWithoutEdits(t *testing.T) {
@@ -127,17 +124,17 @@ func TestAReadOnlyRoundCountsAsARoundWithoutEdits(t *testing.T) {
 	e := newEnv(t)
 	f := e.prov
 	f.then(
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		f.calls("read_file", map[string]any{"path": "app.txt"}, "finish", map[string]any{"summary": "diagnosed"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		f.calls("read_file", map[string]any{"path": "app.txt"}),
 		says("I changed nothing."),
 	)
 	f.then(sayings(12)...)
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
 	id := e.onlyRun()
-	contains(t, "stdout", a.out.String(), "candidate/no_progress: no edits: round 3 made no edits after the builder was told round 2 made none; verification pass 1 is still red")
-	eq(t, "model requests", f.count(), 3)
-	eq(t, "pass events", passEvents(t, e, id), 1)
+	contains(t, "stdout", a.out.String(), goalStopText+"failed: First (line 2); failed: Second (line 5)\n")
+	eq(t, "model requests", f.count(), 6)
+	eq(t, "pass events", passEvents(t, e, id), 6)
 }
 
 func TestARoundThatEditsIsVerifiedEvenWhenTheFailingSetIsUnchanged(t *testing.T) {
@@ -145,9 +142,9 @@ func TestARoundThatEditsIsVerifiedEvenWhenTheFailingSetIsUnchanged(t *testing.T)
 	e := newEnv(t)
 	f := e.prov
 	f.then(
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\nagain\n"}, "finish", map[string]any{"summary": "second"}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "repaired"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\nagain\n"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}),
 	)
 	a := e.build()
 	if a.exit != 0 {
@@ -157,32 +154,28 @@ func TestARoundThatEditsIsVerifiedEvenWhenTheFailingSetIsUnchanged(t *testing.T)
 	eq(t, "model requests", f.count(), 3)
 }
 
-// Rewrites still run verification, but four identical red passes stop the Build.
+// Rewrites still run verification, but edits that never reduce the unmet items stop the Build.
 func TestRepeatedFailureDespiteRewritesStops(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	f := e.prov
-	for i := 0; i < 5; i++ {
-		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "again"}))
+	for i := 0; i < 8; i++ {
+		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n" + strings.Repeat("x\n", i)}))
 	}
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
 	id := e.onlyRun()
-	eq(t, "passes", passEvents(t, e, id), 4)
-	eq(t, "model requests", f.count(), 4)
-	contains(t, "diagnostic", a.out.String(), "candidate/no_progress")
-	contains(t, "scenario", a.out.String(), "First (line 2)")
-	events := eventsNamed(e.events(id), "no_progress")
+	eq(t, "passes", passEvents(t, e, id), 5)
+	eq(t, "model requests", f.count(), 5)
+	contains(t, "diagnostic", a.out.String(), goalStopText)
+	contains(t, "scenario", a.out.String(), "failed: First (line 2)")
+	events := eventsNamed(e.events(id), "goal_result")
 	if len(events) != 1 {
 		t.Fatalf("events: %v", events)
 	}
-	eq(t, "count", events[0]["count"], any(float64(4)))
-	if fp, ok := events[0]["fingerprint"].(string); !ok || len(fp) != 64 {
-		t.Fatalf("fingerprint %v", events[0]["fingerprint"])
-	}
-	failing, _ := json.Marshal(events[0]["failing"])
-	eq(t, "failing", string(failing), `["acceptance"]`)
-
+	eq(t, "outcome", events[0]["outcome"], any("unchanged"))
+	eq(t, "turns", events[0]["turns"], any(float64(5)))
+	eq(t, "conversations", events[0]["conversations"], any(float64(2)))
 }
 
 // A rewrite round is not a round without edits and gives the remembered red pass: the text-only
@@ -192,8 +185,8 @@ func TestARewriteRoundIsNotCountedAsWithoutEditsAndGivesTheRememberedRedPass(t *
 	e := newEnv(t)
 	f := e.prov
 	f.then(
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "again"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
 		says("I changed nothing."),
 		says("Still nothing."),
 	)
@@ -202,29 +195,9 @@ func TestARewriteRoundIsNotCountedAsWithoutEditsAndGivesTheRememberedRedPass(t *
 	eq(t, "exit", a.exit, 1)
 	id := e.onlyRun()
 	out := a.out.String()
-	contains(t, "stdout", out, "candidate/no_progress: no edits: round 4 made no edits after the builder was told round 3 made none; verification pass 2 is still red and was not run again; edits are left in place\n")
-	contains(t, "stdout", out, "  rounds without edits: 2 of 4\n")
-	eq(t, "model requests", f.count(), 4)
-	eq(t, "pass events", passEvents(t, e, id), 2)
-}
-
-func TestARoundWithoutAToolCallContinuesWhenTheFixersChangedTheCandidate(t *testing.T) {
-	t.Parallel()
-	// Each fixer run changes an untracked candidate file, so every pass verifies a new tree.
-	e := newEnv(t, func(c *project.Config) { c.Fix = []string{"printf x >> tick.txt"} })
-	f := e.prov
-	f.then(
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		says("Nothing to add yet."),
-		says("Still thinking."),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "repaired"}),
-	)
-	a := e.build()
-	if a.exit != 0 {
-		t.Fatalf("exit %d\n%s", a.exit, a.shown())
-	}
-	eq(t, "passes", e.result(e.onlyRun())["passes"], any(float64(4)))
-	eq(t, "model requests", f.count(), 4)
+	contains(t, "stdout", out, goalStopText+"failed: First (line 2); failed: Second (line 5)\n")
+	eq(t, "model requests", f.count(), 6)
+	eq(t, "pass events", passEvents(t, e, id), 6)
 }
 
 func TestAChangedFileModeIsProgressForARoundWithoutAToolCall(t *testing.T) {
@@ -236,9 +209,9 @@ func TestAChangedFileModeIsProgressForARoundWithoutAToolCall(t *testing.T) {
 	f := e.prov
 	f.then(
 		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"},
-			"write_file", map[string]any{"path": "run.sh", "content": "#!/bin/sh\n"}, "finish", map[string]any{"summary": "first"}),
+			"write_file", map[string]any{"path": "run.sh", "content": "#!/bin/sh\n"}),
 		says("Nothing to add yet."),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "repaired"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}),
 	)
 	a := e.build()
 	if a.exit != 0 {
@@ -249,14 +222,16 @@ func TestAChangedFileModeIsProgressForARoundWithoutAToolCall(t *testing.T) {
 
 func TestAnIgnoredFileChangeIsNotProgressBecauseVerificationSeesOnlyTheCandidateTree(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *project.Config) { c.Fix = []string{"printf x >> .kogen/local/ignored-tick"} })
-	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}))
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{{Name: "tick", Run: "printf x >> .kogen/local/ignored-tick"}}
+	})
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	e.prov.then(sayings(5)...)
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
-	contains(t, "stdout", a.out.String(), "candidate/no_progress: no edits:")
-	eq(t, "model requests", e.prov.count(), 3)
-	eq(t, "pass events", passEvents(t, e, e.onlyRun()), 1)
+	contains(t, "stdout", a.out.String(), goalStopText)
+	eq(t, "model requests", e.prov.count(), 5)
+	eq(t, "pass events", passEvents(t, e, e.onlyRun()), 5)
 }
 
 func TestARedStageGateRepeatedWithoutEditsStopsAtTheStage(t *testing.T) {
@@ -264,14 +239,14 @@ func TestARedStageGateRepeatedWithoutEditsStopsAtTheStage(t *testing.T) {
 	checks := []string{"if grep -qx red app.txt; then echo scoped-red; exit 23; fi"}
 	e, _ := stagedEnv(t, checks)
 	f := e.prov
-	f.then(f.calls(stageWrite(f, "red")...), f.calls(stageFinish()...))
+	f.then(f.calls(stageWrite(f, "red")...))
 	f.then(sayings(12)...)
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
 	out := a.out.String()
-	contains(t, "stdout", out, "candidate/no_progress: no edits: round 3 made no edits after the builder was told round 2 made none;")
-	contains(t, "stdout", out, "  failing: stage-foundation-1\n  first failure: stage-foundation-1\n")
-	eq(t, "model requests", f.count(), 4) // write, finish, two answers without edits
+	contains(t, "stdout", out, "candidate/no_progress: four consecutive verification passes have identical failures; edits are left in place")
+	contains(t, "stdout", out, "stage-foundation-1")
+	eq(t, "model requests", f.count(), 4)
 	eq(t, "candidate", e.read("app.txt"), "red\n")
 	_, _, state := e.stageCheckpoint()
 	eq(t, "active", state["stage_progress"].(map[string]any)["active"], any("foundation"))
@@ -281,11 +256,12 @@ func TestAStoppedNoProgressBuildResumesFromItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}), says("No change."), says("Still no change."))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
+	f.then(sayings(4)...)
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
 	id := e.onlyRun()
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "repaired"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}))
 	r := e.resume(id)
 	if r.exit != 0 {
 		t.Fatalf("resume exit %d\n%s", r.exit, r.shown())
@@ -340,7 +316,7 @@ func TestRepeatedStageFailureDespiteEditsStops(t *testing.T) {
 	e, _ := stagedEnv(t, []string{"echo scoped-red; exit 23"})
 	f := e.prov
 	for i := 0; i < 5; i++ {
-		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": fmt.Sprintf("red %d\n", i)}, "finish", map[string]any{"summary": "verify"}))
+		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n" + strings.Repeat("x\n", i)}))
 	}
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
@@ -423,13 +399,12 @@ func TestNoEditStopQuotesTheFirstOutputLineAfterTheFirstFailureLine(t *testing.T
 	e := newEnv(t, func(c *project.Config) {
 		c.Checks = []project.Check{{Name: "test", Run: "if grep -q '^a-1' app.txt; then printf '\\n  --- FAIL: TestX \\nlast\\n'; exit 1; fi"}}
 	})
-	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "a-1\n"}, "finish", map[string]any{"summary": "first"}))
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "a-1\n"}))
 	e.prov.then(sayings(12)...)
 	a := e.build()
 	if a.exit != 1 || a.err != nil {
 		t.Fatalf("exit %d err %v\n%s", a.exit, a.err, a.shown())
 	}
-	id := e.onlyRun()
-	contains(t, "stop lines", a.out.String(), "  failing: test\n  first failure: test\n  first failure output: --- FAIL: TestX\n  rounds without edits: 2 of 3\n"+
-		"  No further verification or model request was made. Fix the named failure by hand, or `kogen intent resume "+id+"` to verify again and give the builder the feedback again.\n")
+	contains(t, "stop lines", a.out.String(), goalStopText+"failed check test (")
+	contains(t, "stop lines", a.out.String(), "--- FAIL: TestX")
 }

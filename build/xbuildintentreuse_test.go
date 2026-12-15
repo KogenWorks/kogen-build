@@ -75,7 +75,7 @@ func TestBaselineReusesThePreviousBuildsTreeBesideTheNextIntentsFiles(t *testing
 	log := filepath.Join(physical(t, t.TempDir()), "executions.log")
 	e.extraEnv = []string{"KBO_LOG=" + log}
 	e.approve()
-	e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+	e.prov.then(prose("done"))
 	if a := e.build(); a.exit != 0 {
 		t.Fatalf("Build A exit %d\n%s", a.exit, a.shown())
 	}
@@ -83,7 +83,7 @@ func TestBaselineReusesThePreviousBuildsTreeBesideTheNextIntentsFiles(t *testing
 	landedTree := e.gitOut("rev-parse", "HEAD^{tree}")
 
 	approveSecond(t, e)
-	e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+	e.prov.then(prose("done"))
 	before := e.runIDs()
 	if a := e.build(func(in *Input) { in.Slug = "second" }); a.exit != 0 {
 		t.Fatalf("Build B exit %d\n%s", a.exit, a.shown())

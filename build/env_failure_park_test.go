@@ -14,7 +14,7 @@ func TestRepeatedHostTimeoutStopsTheNativeBuildAfterTheSecondPass(t *testing.T) 
 	e := newEnv(t, func(c *project.Config) { c.Checks = []project.Check{{Name: "go-test", Run: timeoutScript}} })
 	f := e.prov
 	for _, w := range []string{"slow-1", "slow-2", "slow-3"} {
-		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": w + "\n"}, "finish", map[string]any{"summary": "round"}))
+		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": w + "\n"}))
 	}
 	start := e.head()
 	a := e.build()
@@ -32,7 +32,7 @@ func TestRepeatedHostTimeoutStopsTheNativeBuildAfterTheSecondPass(t *testing.T) 
 	res := e.result(id)
 	eq(t, "outcome", res["outcome"], any("host_or_base_failure"))
 	eq(t, "passes", res["passes"], any(float64(2)))
-	eq(t, "repairs", res["repairs"], any(float64(1)))
+	eq(t, "repairs", res["repairs"], any(float64(0)))
 	evs := eventsNamed(e.events(id), "host_or_base_failure")
 	eq(t, "events", len(evs), 1)
 	eq(t, "event", evs[0]["passes"], any([]any{float64(1), float64(2)}))
@@ -47,7 +47,7 @@ func TestHostTimeoutsThatAreNotConsecutiveDoNotStopTheBuild(t *testing.T) {
 	})
 	f := e.prov
 	for _, w := range []string{"slow-1", "ordinary-2", "slow-3", "ready"} {
-		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": w + "\n"}, "finish", map[string]any{"summary": "round"}))
+		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": w + "\n"}))
 	}
 	a := e.build()
 	if a.exit != 0 {
@@ -61,9 +61,9 @@ func TestRepeatedHostTimeoutInTwoGatesOfAStageStopsTheBuild(t *testing.T) {
 	e, _ := stagedEnv(t, []string{timeoutScript})
 	f := e.prov
 	f.then(
-		f.calls(stageWrite(f, "slow-1")...), f.calls(stageFinish()...),
-		f.calls(stageWrite(f, "slow-2")...), f.calls(stageFinish()...),
-		f.calls(stageWrite(f, "ready")...), f.calls(stageFinish()...),
+		f.calls(stageWrite(f, "slow-1")...),
+		f.calls(stageWrite(f, "slow-2")...),
+		f.calls(stageWrite(f, "ready")...),
 	)
 	a := e.build()
 	if a.exit != 3 {
@@ -87,7 +87,7 @@ func kindStopEnv(t *testing.T, checks ...project.Check) *env {
 	e := newEnv(t, func(c *project.Config) { c.Checks = checks })
 	f := e.prov
 	for _, w := range []string{"a-1", "b-2", "ready"} {
-		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": w + "\n"}, "finish", map[string]any{"summary": "round"}))
+		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": w + "\n"}))
 	}
 	return e
 }
@@ -159,7 +159,7 @@ func TestNoEditRoundAfterATimeoutRedStopsAsHostOrBaseOnTheRepeat(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *project.Config) { c.Checks = []project.Check{{Name: "go-test", Run: timeoutScript}} })
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "slow-1\n"}, "finish", map[string]any{"summary": "round"}), says("No edit."))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "slow-1\n"}), says("No edit."))
 	a := e.build()
 	if a.exit != 3 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
@@ -178,7 +178,7 @@ func TestNoEditRoundAfterAStageGateTimeoutStopsAsHostOrBaseOnTheRepeat(t *testin
 	t.Parallel()
 	e, _ := stagedEnv(t, []string{"if grep -q '^slow' app.txt; then echo 'panic: test timed out after 10m0s'; exit 1; fi"})
 	f := e.prov
-	f.then(f.calls(stageWrite(f, "slow-1")...), f.calls(stageFinish()...), says("No edit."))
+	f.then(f.calls(stageWrite(f, "slow-1")...), says("No edit."))
 	a := e.build()
 	if a.exit != 3 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())

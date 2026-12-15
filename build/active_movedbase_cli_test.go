@@ -19,12 +19,12 @@ func TestActiveMovedHeadWithCallerIndex(t *testing.T) {
 		t.Fatalf("compile CLI: %v %s", err, out)
 	}
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	f.then(func(w http.ResponseWriter, r *http.Request) {
 		e.write("caller-change.txt", "caller\n")
 		e.run("git", "add", "--", "caller-change.txt")
 		e.run("git", "commit", "-q", "-m", "Caller change")
-		f.calls("finish", map[string]any{"summary": "done"})(w, r)
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"})(w, r)
 	})
 	cmd := exec.Command(bin, "build", "--project", e.root, "--slug", testSlug)
 	cmd.Env = isolatedEnv("HOME="+e.home, "KOGEN_PROVIDER_URL="+f.srv.URL, "KOGEN_AUTH_URL="+f.srv.URL)

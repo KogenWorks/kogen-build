@@ -60,8 +60,7 @@ func TestHistoryEditInAnotherIntentFolderIsRefusedBeforeChecks(t *testing.T) {
 	start := e.head()
 	e.prov.then(e.prov.calls(
 		"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-		"write_file", map[string]any{"path": ".kogen/intents/other/acceptance.feature", "content": "Feature: edited\n"},
-		"finish", map[string]any{"summary": "done"}))
+		"write_file", map[string]any{"path": ".kogen/intents/other/acceptance.feature", "content": "Feature: edited\n"}))
 	a := e.build()
 	historyCandidateRefusal(t, a, ".kogen/intents/other/acceptance.feature")
 	historyCandidateNoCheckRan(t, marker)
@@ -75,8 +74,7 @@ func TestHistoryEditOfAnotherIntentsStepDriverIsRefusedBeforeReplay(t *testing.T
 	start := e.head()
 	e.prov.then(e.prov.calls(
 		"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-		"write_file", map[string]any{"path": "features/steps/other__driver/main.go", "content": "package main\n\nfunc main() {}\n"},
-		"finish", map[string]any{"summary": "done"}))
+		"write_file", map[string]any{"path": "features/steps/other__driver/main.go", "content": "package main\n\nfunc main() {}\n"}))
 	a := e.build()
 	historyCandidateRefusal(t, a, "features/steps/other__driver/main.go")
 	historyCandidateNoCheckRan(t, marker)
@@ -105,8 +103,7 @@ func TestHistoryDeletionIsRefusedBeforeChecks(t *testing.T) {
 	start := e.head()
 	e.prov.then(e.prov.calls(
 		"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-		"shell", map[string]any{"command": "rm features/steps/other__steps.js"},
-		"finish", map[string]any{"summary": "done"}))
+		"shell", map[string]any{"command": "rm features/steps/other__steps.js"}))
 	a := e.build()
 	historyCandidateRefusal(t, a, "features/steps/other__steps.js")
 	historyCandidateNoCheckRan(t, marker)
@@ -121,8 +118,7 @@ func TestHistoryAdditionsPassTheEarlyCheck(t *testing.T) {
 	e.prov.then(e.prov.calls(
 		"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
 		"shell", map[string]any{"command": "printf 'own notes\\n' > .kogen/intents/fixture/notes.md"},
-		"write_file", map[string]any{"path": "features/steps/fixture__extra.js", "content": "// new step file\n"},
-		"finish", map[string]any{"summary": "done"}))
+		"write_file", map[string]any{"path": "features/steps/fixture__extra.js", "content": "// new step file\n"}))
 	a := e.build()
 	if a.exit != 0 || a.err != nil {
 		t.Fatalf("exit %d err %v\n%s\n%s", a.exit, a.err, a.out, a.errs)

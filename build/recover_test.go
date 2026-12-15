@@ -35,7 +35,7 @@ func blocked(t *testing.T, commands string) (*env, string) {
 	f := e.prov
 	// The claim is backed by the red pass over the candidate the commands leave.
 	f.then(
-		f.calls("shell", map[string]any{"command": commands + "\ntouch '" + flag + "'"}, "finish", map[string]any{"summary": "done"}),
+		f.calls("shell", map[string]any{"command": commands + "\ntouch '" + flag + "'"}),
 		f.calls("report_blocker", blockerReport(project.FeaturePath(testSlug))),
 	)
 	a := e.build()

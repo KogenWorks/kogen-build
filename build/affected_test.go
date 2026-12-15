@@ -22,7 +22,7 @@ func affectedChecks() []project.Check {
 func TestAffectedChecksRunBeforeTheWholeGateOfABuilderRound(t *testing.T) {
 	t.Parallel()
 	write := func(e *env, content string) handler {
-		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content}, "finish", map[string]any{"summary": "done"})
+		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content})
 	}
 	t.Run("a red affected pass skips the whole gate and goes back to the builder", func(t *testing.T) {
 		t.Parallel()
@@ -31,9 +31,9 @@ func TestAffectedChecksRunBeforeTheWholeGateOfABuilderRound(t *testing.T) {
 		e.build()
 		id := e.onlyRun()
 		eq(t, "outcome", e.result(id)["outcome"], any("landed"))
-		// The baseline runs the whole command; round 1 stops at the affected command; round 2 passes it
-		// and only then runs the whole gate.
-		eq(t, "executions", executionsOf(t, log), []string{"full", "affected", "affected", "full"})
+		// The baseline runs the whole command, each builder turn runs the whole command, and the affected command stops
+		// round 1 and passes in round 2, which then runs the whole gate.
+		eq(t, "executions", executionsOf(t, log), []string{"full", "full", "affected", "full", "affected"})
 		reqs := e.prov.requests()
 		if len(reqs) < 2 {
 			t.Fatalf("requests %d", len(reqs))
@@ -60,7 +60,7 @@ func TestAffectedChecksRunBeforeTheWholeGateOfABuilderRound(t *testing.T) {
 		e.build()
 		id := e.onlyRun()
 		eq(t, "outcome", e.result(id)["outcome"], any("landed"))
-		eq(t, "executions", executionsOf(t, log), []string{"full", "affected", "full"})
+		eq(t, "executions", executionsOf(t, log), []string{"full", "full", "affected"})
 		affected := eventsNamed(e.events(id), "affected_pass")
 		if len(affected) != 1 || affected[0]["green"] != true {
 			t.Fatalf("affected_pass events: %v", affected)
@@ -71,8 +71,7 @@ func TestAffectedChecksRunBeforeTheWholeGateOfABuilderRound(t *testing.T) {
 		e, log := reuseEnv(t, affectedChecks()...)
 		e.prov.then(e.prov.calls(
 			"write_file", map[string]any{"path": "app.txt", "content": "fixed\n"},
-			"write_file", map[string]any{"path": "config/app.yml", "content": "a: 1\n"},
-			"finish", map[string]any{"summary": "done"}))
+			"write_file", map[string]any{"path": "config/app.yml", "content": "a: 1\n"}))
 		e.build()
 		id := e.onlyRun()
 		eq(t, "outcome", e.result(id)["outcome"], any("landed"))

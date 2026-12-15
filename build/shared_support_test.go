@@ -24,7 +24,6 @@ func supportRun(t *testing.T, readme string, committed, written map[string]strin
 	for p, c := range written {
 		pairs = append(pairs, "write_file", map[string]any{"path": p, "content": c})
 	}
-	pairs = append(pairs, "finish", map[string]any{"summary": "done"})
 	e.prov.then(e.prov.calls(pairs...))
 	a := e.build()
 	if a.exit != 0 || a.err != nil {
@@ -104,7 +103,7 @@ func TestBriefAndExternalPromptStateReuseGuidance(t *testing.T) {
 	if a := e.build(provide); a.exit != 0 || a.err != nil {
 		t.Fatalf("external: exit %d err %v\n%s", a.exit, a.err, a.shown())
 	}
-	external := reuseTestSpan(t, "the first external builder prompt", fx.Prompt(t, 1))
+	external := strings.Replace(reuseTestSpan(t, "the first external builder prompt", fx.Prompt(t, 1)), "Then call finish so Kogen's", "Kogen's", 1)
 	if external != native {
 		t.Fatalf("the external guidance differs from the native guidance:\nexternal: %q\nnative: %q", external, native)
 	}

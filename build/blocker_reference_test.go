@@ -17,7 +17,7 @@ func TestABlockerOnAProtectedFileThatTheFailureReferencesIsBacked(t *testing.T) 
 	e := newEnv(t, failingCheck("app.txt"))
 	f := e.prov
 	f.then(
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "A\n"}, "finish", map[string]any{"summary": "implemented A"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "A\n"}),
 		f.calls("report_blocker", blockerReport(intent)),
 	)
 	a := e.build()

@@ -26,11 +26,11 @@ func cacheKeys(f *fakeProvider, want func(req map[string]any) bool) []string {
 func TestTheBuilderAndEachReviewHaveTheirOwnSavedCacheIdentity(t *testing.T) {
 	t.Parallel()
 	// Intent go-core-migration, Prompt caching: one identity per conversation, saved in its checkpoint, never shared
-	e := newEnv(t)
+	e := newEnv(t, unmetUntilCandidate)
 	f := e.prov
 	f.then(
 		f.calls("shell", map[string]any{"command": "echo one"}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
 		f.calls("shell", map[string]any{"command": "echo reviewer"}),
 		submit(f, "approve"),
 	)
@@ -70,7 +70,7 @@ func reviewerInstructions() string { return review.ReviewerInstructions() }
 func TestAResumedBuildKeepsItsConversationsIdentity(t *testing.T) {
 	t.Parallel()
 	// Intent go-core-migration, Prompt caching: the identity is reused for every later request, including explicit resume
-	e := newEnv(t)
+	e := newEnv(t, unmetUntilCandidate)
 	opened := make(chan struct{})
 	f := e.prov
 	f.then(f.calls("shell", map[string]any{"command": "echo before"}), hang(opened))
@@ -81,7 +81,7 @@ func TestAResumedBuildKeepsItsConversationsIdentity(t *testing.T) {
 	id := e.onlyRun()
 	_, state := e.checkpoint(id)
 	saved := state["cache_ids"].(map[string]any)["build"].(string)
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	r := e.resume(id)
 	if r.exit != 0 {
 		t.Fatalf("exit %d\n%s", r.exit, r.shown())
@@ -99,13 +99,13 @@ func TestAResumedBuildKeepsItsConversationsIdentity(t *testing.T) {
 func TestAWorkingContextResetKeepsTheConversationsIdentity(t *testing.T) {
 	t.Parallel()
 	// Intent go-core-migration, Prompt caching: working-context resets keep the identity (instructions and tools stay the same)
-	e := newEnv(t)
+	e := newEnv(t, unmetUntilCandidate)
 	f := e.prov
 	big := map[string]any{"command": "head -c 20000 /dev/zero | tr '\\0' x"}
 	for i := 0; i < 40; i++ {
 		f.then(f.calls("shell", big))
 	}
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())

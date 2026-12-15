@@ -21,7 +21,11 @@ func (e *env) interruptedAtRequest(first ...handler) (string, *attempt) {
 	e.prov.then(first...)
 	e.prov.then(hang(opened))
 	a, done := e.start()
-	<-opened
+	select {
+	case <-opened:
+	case <-done:
+		e.t.Fatalf("the Build ended with exit %d before the hanging request\n%s", a.exit, a.out.String())
+	}
 	a.s.Interrupt("SIGINT")
 	<-done
 	eq(e.t, "interrupted exit", a.exit, 130)
@@ -34,7 +38,7 @@ func TestAnInterruptedBuildResumesAndLandsOnceInTheSameConversation(t *testing.T
 	e := newEnv(t)
 	f := e.prov
 	start := e.head()
-	id, a := e.interruptedAtRequest(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	id, a := e.interruptedAtRequest(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	out := a.out.String()
 	contains(t, "stdout", out, "stopped fixture: interrupted (Build "+id+")\ncandidate/interrupted: Build "+id+" stopped by SIGINT; edits are left in place\n")
 	contains(t, "stdout", out, "  edited: app.txt\n")
@@ -46,7 +50,7 @@ func TestAnInterruptedBuildResumesAndLandsOnceInTheSameConversation(t *testing.T
 	res := e.result(id)
 	eq(t, "outcome", res["outcome"], any("interrupted"))
 	eq(t, "unknown_requests", res["unknown_requests"], any(float64(1)))
-	eq(t, "app.txt", e.read("app.txt"), "candidate\n")
+	eq(t, "app.txt", e.read("app.txt"), "red\n")
 	eq(t, "head", e.head(), start)
 	// GIT-8: the index is as the Build found it (the Intent files are not staged).
 	if staged := e.gitOut("diff", "--cached", "--name-only"); staged != "" {
@@ -59,7 +63,7 @@ func TestAnInterruptedBuildResumesAndLandsOnceInTheSameConversation(t *testing.T
 		t.Fatalf("%d requests", len(requests))
 	}
 
-	f.replace(f.calls("finish", map[string]any{"summary": "done"}))
+	f.replace(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	r := e.resume(id)
 	if r.exit != 0 || r.err != nil {
 		t.Fatalf("exit %d err %v\n%s", r.exit, r.err, r.shown())
@@ -310,7 +314,7 @@ func TestAResumedRunInheritsTheEvidenceOfThePreviousRun(t *testing.T) {
 	// ExUnit: lib/kogen/local_facts.ex inherit/2 (verification and review summaries carry over a resume)
 	e := newEnv(t)
 	f := e.prov
-	id, _ := e.interruptedAtRequest(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}))
+	id, _ := e.interruptedAtRequest(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
 	verification := facts["verification"].([]any)
 	if len(verification) != 1 {
@@ -325,7 +329,7 @@ func TestAResumedRunInheritsTheEvidenceOfThePreviousRun(t *testing.T) {
 		t.Fatalf("completion.json %v", completion)
 	}
 
-	f.replace(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "second"}))
+	f.replace(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}))
 	r := e.resume(id)
 	if r.exit != 0 {
 		t.Fatalf("exit %d\n%s", r.exit, r.shown())
@@ -360,7 +364,7 @@ func TestAResumedRunInheritsTheEvidenceOfThePreviousRun(t *testing.T) {
 	// The pass numbering continues across the resume.
 	eq(t, "passes", e.result(child)["passes"], any(float64(2)))
 	_, state := e.checkpoint(child)
-	eq(t, "rounds", state["round"], any(float64(2)))
+	eq(t, "rounds", state["round"], any(float64(1)))
 }
 
 func TestCheckpointUsageCountsMayBeNilButNeverMalformed(t *testing.T) {

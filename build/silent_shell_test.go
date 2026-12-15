@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/KogenAI/kogen-coordinator/project"
 )
 
 // A native shell call that writes nothing until its wait elapses yields: the model gets a running
@@ -110,11 +112,13 @@ func continueSilent(t *testing.T, f *fakeProvider, terminal handler) handler {
 
 func TestSilentBuildShellNotStopped(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = append(c.Checks, project.Check{Name: "implementation", Run: "grep -q candidate app.txt"})
+	})
 	clock := newSilentClock(t)
 	e.prov.then(
 		e.prov.calls("shell", map[string]any{"command": clock.command}),
-		continueSilent(t, e.prov, e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"})),
+		continueSilent(t, e.prov, e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"})),
 	)
 	start := e.head()
 	a := e.build(func(in *Input) { in.shellAfter = clock.after })

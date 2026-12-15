@@ -59,18 +59,18 @@ func TestLandedSummaryNamesExternalReviewRepair(t *testing.T) {
 func TestLandedSummaryOmitsLineForBuilderRepair(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *project.Config) {
-		c.Checks = []project.Check{{Name: "count", Run: "true"}}
+		c.Checks = []project.Check{{Name: "count", Run: "! grep -qx red app.txt"}}
 	})
 	e.prov.then(
-		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "second"}),
+		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}),
 	)
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
 	out := a.out.String()
-	if !strings.Contains(out, "  repairs: 1 ") || strings.Contains(out, "review repaired") {
+	if !strings.Contains(out, "  repairs: 0 ") || strings.Contains(out, "review repaired") {
 		t.Fatalf("summary:\n%s", out)
 	}
 }
@@ -86,12 +86,12 @@ func TestLandedSummaryCapsRepairedPaths(t *testing.T) {
 func TestLandedSummaryNamesNativeReviewRepair(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *project.Config) {
-		c.Checks = []project.Check{{Name: "count", Run: "true"}}
+		c.Checks = []project.Check{{Name: "count", Run: "! grep -qx red app.txt"}}
 	})
 	f := e.prov
 	f.then(
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "second"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}),
 	)
 	f.then(f.calls(append(writeApp("reviewer repair\n"), "submit_review", map[string]any{"verdict": "approve", "findings": []any{}})...))
 	a := e.reviewed()
@@ -100,7 +100,7 @@ func TestLandedSummaryNamesNativeReviewRepair(t *testing.T) {
 	}
 	lines := landedLines(a.out.String())
 	i := indexOfLinePrefix(lines, "  review: approved")
-	if i < 0 || lines[i+1] != "  review repaired: app.txt" || !strings.HasPrefix(lines[i+2], "  repairs: 1 ") {
+	if i < 0 || lines[i+1] != "  review repaired: app.txt" || !strings.HasPrefix(lines[i+2], "  repairs: 0 ") {
 		t.Fatalf("summary:\n%s", a.out.String())
 	}
 

@@ -43,7 +43,7 @@ func ruSecondEditRefused(t *testing.T, resumes int) {
 	e := newEnv(t)
 	f := e.prov
 	orig := e.read(stepsFile)
-	id, _ := e.interruptedAtRequest(f.calls("shell", map[string]any{"command": ruEdit + stepsFile}))
+	id, _ := e.interruptedAtRequest(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "shell", map[string]any{"command": ruEdit + stepsFile}))
 	if got := e.read(stepsFile); got != orig {
 		t.Fatalf("the first edit was not restored: %q", got)
 	}
@@ -58,7 +58,7 @@ func ruSecondEditRefused(t *testing.T, resumes int) {
 	if state["restore_used"] != true {
 		t.Fatalf("restore_used = %v, want true", state["restore_used"])
 	}
-	f.replace(f.calls("shell", map[string]any{"command": ruEdit + stepsFile}, "finish", map[string]any{"summary": "x"}))
+	f.replace(f.calls("shell", map[string]any{"command": ruEdit + stepsFile}))
 	r := e.resume(id)
 	if r.exit != 1 || !strings.Contains(r.shown(), "baseline_changed") {
 		t.Fatalf("the second protected edit was not refused: exit %d\n%s", r.exit, r.shown())
@@ -84,7 +84,7 @@ func ruUnusedStillRestored(t *testing.T, dropKey bool) {
 	e := newEnv(t)
 	f := e.prov
 	orig := e.read(stepsFile)
-	id, _ := e.interruptedAtRequest(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	id, _ := e.interruptedAtRequest(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	doc, state := e.checkpoint(id)
 	if state["restore_used"] != false {
 		t.Fatalf("restore_used = %v, want false written", state["restore_used"])
@@ -94,7 +94,7 @@ func ruUnusedStillRestored(t *testing.T, dropKey bool) {
 		doc["state"] = state
 		e.writeCheckpoint(id, doc)
 	}
-	f.replace(f.calls("shell", map[string]any{"command": ruEdit + stepsFile}, "finish", map[string]any{"summary": "x"}))
+	f.replace(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "shell", map[string]any{"command": ruEdit + stepsFile}))
 	r := e.resume(id)
 	if r.exit != 0 || r.err != nil {
 		t.Fatalf("the resume did not land: exit %d err %v\n%s", r.exit, r.err, r.shown())

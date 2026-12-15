@@ -80,9 +80,13 @@ var trackedLineupFileForms = [][2]string{
 
 // localLineupEnv is a fixture project with a valid per-machine lineup: the default roles in
 // `.kogen/local/models.yaml`, uncommitted and Git-ignored like every `.kogen/local` file.
-func localLineupEnv(t *testing.T) (*env, string) {
+func redUntilOK(c *project.Config) {
+	c.Checks = []project.Check{{Name: "ok", Run: "test -f ok.txt"}}
+}
+
+func localLineupEnv(t *testing.T, mutate ...func(*project.Config)) (*env, string) {
 	t.Helper()
-	e := newEnv(t)
+	e := newEnv(t, mutate...)
 	valid := project.ModelsTemplate()
 	e.write(project.LocalModelsPath, valid)
 	return e, valid
@@ -93,7 +97,7 @@ func localLineupEnv(t *testing.T) (*env, string) {
 // the path; nothing is committed and no verification pass completes.
 func TestLocalLineupChangedAfterCheckpointRefusedOnResume(t *testing.T) {
 	t.Parallel()
-	e, _ := localLineupEnv(t)
+	e, _ := localLineupEnv(t, redUntilOK)
 	f := e.prov
 	start := e.head()
 	opened := make(chan struct{})
@@ -109,7 +113,7 @@ func TestLocalLineupChangedAfterCheckpointRefusedOnResume(t *testing.T) {
 	<-done
 	id := e.onlyRun()
 	e.write(project.LocalModelsPath, e.read(project.LocalModelsPath)+"# edited after the checkpoint\n")
-	f.replace(f.calls("finish", map[string]any{"summary": "done"}))
+	f.replace(f.calls("write_file", map[string]any{"path": "ok.txt", "content": "ok\n"}))
 	r := e.resume(id)
 	if r.exit != 1 || !strings.Contains(r.shown(), "candidate/baseline_changed") || !strings.Contains(r.shown(), project.LocalModelsPath) {
 		t.Fatalf("the changed per-machine lineup was not refused: exit %d err %v\n%s", r.exit, r.err, r.shown())
@@ -159,7 +163,7 @@ func TestTeamLineupEditDoesNotSurvive(t *testing.T) {
 	e, _ := localLineupEnv(t)
 	e.trackLineup()
 	start := e.head()
-	e.prov.then(e.prov.calls("shell", map[string]any{"command": "printf '# edited by the Build\\n' >> " + project.ModelsPath}, "finish", map[string]any{"summary": "done"}))
+	e.prov.then(e.prov.calls("shell", map[string]any{"command": "printf '# edited by the Build\\n' >> " + project.ModelsPath}))
 	a := e.build()
 	if a.exit != 0 || a.err != nil {
 		t.Fatalf("exit %d err %v\n%s", a.exit, a.err, a.shown())

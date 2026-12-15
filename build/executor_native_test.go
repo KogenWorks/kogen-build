@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +170,9 @@ func (d *nativeDriver) Name() string { return executor.Native }
 func (d *nativeDriver) Feedback(t *testing.T) []string { return d.prov.toolOutputs() }
 
 func (d *nativeDriver) Prepare(t *testing.T, root string, s conformance.Script) (executor.Executor, executor.Task) {
+	if s.Name == "no_call" || s.Name == "two_rounds_feedback" {
+		t.Skip("the goal loop ends a round only when verification is green and has no per-round feedback")
+	}
 	home := physical(t, t.TempDir())
 	seedLogin(t, home)
 	d.prov = newFakeProvider(t)
@@ -310,15 +312,17 @@ func newConformanceAttempt(t *testing.T, root, home string, prov *fakeProvider, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &project.Config{Models: project.DefaultModels()}
+	writeFile(t, filepath.Join(root, project.FeaturePath(testSlug)), testFeature, 0o644)
+	writeFile(t, filepath.Join(root, ".gitignore"), ".kogen/local/\n", 0o644)
+	cfg := &project.Config{Models: project.DefaultModels(), Acceptance: &project.Acceptance{Run: shellQuote(sharedAccept), StepsDir: "features/steps"}}
 	if protect {
 		cfg.Protect = []string{"protected"}
 	}
-	baseline, err := project.Baseline(root, "conformance", cfg)
+	baseline, err := project.Baseline(root, testSlug, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts, err := startFacts(root, "conformance", run, cfg, "", "")
+	facts, err := startFacts(root, testSlug, run, cfg, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,13 +342,13 @@ func newConformanceAttempt(t *testing.T, root, home string, prov *fakeProvider, 
 	t.Cleanup(func() { sys.Terminate(s.Groups()) })
 	return &Attempt{
 		State: State{
-			Root: root, Slug: "conformance", Config: cfg, Start: start, Baseline: baseline, BaselineDigests: digests, Excluded: []string{},
+			Root: root, Slug: testSlug, Config: cfg, Start: start, Baseline: baseline, BaselineDigests: digests, Excluded: []string{},
 			Run: run, GitIndex: gitIndex, StartTree: startTree, Phase: "building", T0: time.Now().UnixMilli(),
 			Continuation: Continuation{Stage: StageBuilder}, ApprovalBytes: encodeBase64([]byte("approval")),
 			WorkingContext: map[string]*OwnerContext{}, PromptCache: map[string]provider.CacheState{},
 			Usage: core.ZeroTokens(), AttemptUsage: core.ZeroTokens(), CacheIDs: map[string]string{},
 		},
-		s: s, deps: Deps{Client: &provider.Client{Cache: provider.NewCache(nil), Version: "kogen dev+12345678 (test)"}},
+		s: s, deps: Deps{Client: &provider.Client{Cache: provider.NewCache(nil), Version: "kogen dev+12345678 (test)"}}, intent: &project.Intent{Slug: testSlug, Title: "conformance", Text: "# conformance\n"},
 		repo: repo, cache: provider.NewCache(nil), facts: facts,
 	}
 }
@@ -365,7 +369,6 @@ func TestNativeShellWriteToTheBaselineStopsTheRound(t *testing.T) {
 	prov := newFakeProvider(t)
 	prov.then(respondWith([]map[string]any{
 		prov.call("shell", map[string]any{"command": "printf 'tampered\\n' > " + conformance.ProtectedPath}),
-		prov.call("finish", map[string]any{"summary": "done"}),
 	}, nil))
 	b := newConformanceAttempt(t, root, home, prov, true)
 	sess, err := nativeExecutor{b: b}.Start(context.Background(), executor.Task{Brief: executor.Brief{Stable: "s", Dynamic: "d"}}, nil)
@@ -389,11 +392,7 @@ func TestNativeRoundResultCarriesTheClaimAndTheProvidersUsage(t *testing.T) {
 	seedLogin(t, home)
 	prov := newFakeProvider(t)
 	usage := &conformance.ScriptUsage{Input: 120, Cached: 20, Output: 30}
-	prov.then(
-		respondWith([]map[string]any{prov.call("finish", map[string]any{"summary": "wrote the thing"})}, usage),
-		respondWith([]map[string]any{{"type": "message", "id": "m", "role": "assistant", "content": []any{
-			map[string]any{"type": "output_text", "text": "nothing else"}}}}, nil),
-	)
+	prov.then(respondWith([]map[string]any{prov.call("write_file", map[string]any{"path": "app.txt", "content": "wrote the thing\n"})}, usage))
 	b := newConformanceAttempt(t, root, home, prov, true)
 	sess, _ := nativeExecutor{b: b}.Start(context.Background(), executor.Task{Brief: executor.Brief{Stable: "s", Dynamic: "d"}}, nil)
 	r1, err := sess.Round(context.Background(), executor.Input{})
@@ -401,31 +400,12 @@ func TestNativeRoundResultCarriesTheClaimAndTheProvidersUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	eq(t, "ending", r1.Ending, executor.EndFinish)
-	eq(t, "claim", r1.Claim, "wrote the thing")
+	eq(t, "claim", r1.Claim, "goal reached: all checks pass on a stable tree")
 	eq(t, "usage", r1.Usage, executor.Usage{Input: intp(120), Cached: intp(20), Output: intp(30), Reasoning: intp(0), State: executor.UsageComplete, Source: executor.UsageProvider, Model: r1.Usage.Model})
 	eq(t, "handle", r1.Handle, executor.Handle{Executor: executor.Native, Version: nativeVersion, SessionID: b.Run.ID, Resume: executor.ResumeExact})
-	// The round's boundary is checkpointed with the finish call for the verification stage.
 	eq(t, "stage", b.Continuation.Stage, StageBuilderVerify)
-	if b.Continuation.Finish == nil || b.Continuation.Finish["name"] != "finish" {
-		t.Fatalf("continuation %+v", b.Continuation)
-	}
-	// Feedback answers the finish call; the next round ends without a call.
-	r2, err := sess.Round(context.Background(), executor.Input{Feedback: "fix the tests"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	eq(t, "ending 2", r2.Ending, executor.EndNoCall)
-	eq(t, "claim 2", r2.Claim, "nothing else")
-	eq(t, "usage 2", r2.Usage.State, executor.UsageUnknown)
-	if r2.Usage.Input != nil || r2.Usage.Output != nil {
-		t.Fatalf("unknown usage carries numbers: %+v", r2.Usage)
-	}
-	if !slices.Contains(prov.toolOutputs(), "fix the tests") {
-		t.Fatalf("feedback did not answer the finish call: %q", prov.toolOutputs())
-	}
-	eq(t, "stage 2", b.Continuation.Stage, StageBuilderVerify)
 	if b.Continuation.Finish != nil {
-		t.Fatalf("a no-call ending has no finish: %+v", b.Continuation)
+		t.Fatalf("the goal loop has no finish call: %+v", b.Continuation)
 	}
 }
 
@@ -437,7 +417,7 @@ func TestNativeRoundMapsCancellationButKeepsTheSessionsInterrupt(t *testing.T) {
 	prov := newFakeProvider(t)
 	marker := filepath.Join(t.TempDir(), "started")
 	release := releaseOnCleanup(t)
-	prov.then(respondWith([]map[string]any{prov.call("shell", map[string]any{"command": holdScript("touch '"+marker+"'", release)}), prov.call("finish", map[string]any{"summary": "x"})}, nil))
+	prov.then(respondWith([]map[string]any{prov.call("shell", map[string]any{"command": holdScript("touch '"+marker+"'", release)})}, nil))
 	b := newConformanceAttempt(t, root, home, prov, true)
 	sess, _ := nativeExecutor{b: b}.Start(context.Background(), executor.Task{Brief: executor.Brief{Stable: "s", Dynamic: "d"}}, nil)
 	// The caller interrupts the Session once the shell child is running: the round returns the
@@ -567,7 +547,7 @@ func TestReplaceTextCountsAsAnEdit(t *testing.T) {
 	e := newEnv(t)
 	e.committing(map[string]string{"big.txt": "one\ntwo\nthree\n"})
 	f := e.prov
-	f.then(f.calls("replace_text", map[string]any{"path": "big.txt", "old_text": "two", "new_text": "2"}, "finish", map[string]any{"summary": "done"}), submit(f, "approve"))
+	f.then(f.calls("replace_text", map[string]any{"path": "big.txt", "old_text": "two", "new_text": "2"}), submit(f, "approve"))
 	a := e.build()
 	if a.exit != 0 {
 		t.Fatal(a.shown())

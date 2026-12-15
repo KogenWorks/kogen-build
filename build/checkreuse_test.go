@@ -54,7 +54,7 @@ func TestCheckReuseWithinABuild(t *testing.T) {
 	t.Run("an unchanged tree reuses the passed baseline", func(t *testing.T) {
 		t.Parallel()
 		e, log := reuseEnv(t, lint)
-		e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+		e.prov.then(prose("done"))
 		start := e.head()
 		e.build()
 		id := e.onlyRun()
@@ -72,12 +72,15 @@ func TestCheckReuseWithinABuild(t *testing.T) {
 	t.Run("a changed tree runs the check again", func(t *testing.T) {
 		t.Parallel()
 		e, log := reuseEnv(t, lint)
-		e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}))
+		e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 		e.build()
 		id := e.onlyRun()
 		eq(t, "outcome", e.result(id)["outcome"], any("landed"))
 		eq(t, "executions", executionsOf(t, log), []string{"lint", "lint"})
-		eq(t, "reuse events", len(reuseEvents(t, e, id)), 0)
+		events := reuseEvents(t, e, id)
+		if len(events) != 0 {
+			t.Fatalf("reuse events: %v", events)
+		}
 	})
 }
 
@@ -86,7 +89,7 @@ func TestCheckLedgerIsSavedAndReusedAfterResume(t *testing.T) {
 	e, log := reuseEnv(t,
 		project.Check{Name: "lint", Run: `echo lint >> "$KBO_LOG"`},
 		project.Check{Name: "gate", Run: `echo gate >> "$KBO_LOG"; test -f "$KBO_OPEN"`})
-	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"}))
+	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
 	_, state := e.checkpoint(id)
 	records, _ := state["check_results"].([]any)
 	if len(records) != 1 {
@@ -105,7 +108,7 @@ func TestCheckLedgerIsSavedAndReusedAfterResume(t *testing.T) {
 	}
 	eq(t, "executions before the resume", executionsOf(t, log), []string{"lint", "gate", "lint", "gate"})
 	writeFile(t, filepath.Join(filepath.Dir(log), "gate-open"), "open\n", 0o644)
-	e.prov.replace(e.prov.calls("finish", map[string]any{"summary": "done"}))
+	e.prov.replace(prose("done"))
 	e.resume(id)
 	eq(t, "executions", executionsOf(t, log), []string{"lint", "gate", "lint", "gate", "gate"})
 	for _, run := range e.runIDs() {
@@ -115,9 +118,11 @@ func TestCheckLedgerIsSavedAndReusedAfterResume(t *testing.T) {
 		}
 		eq(t, "outcome", e.result(run)["outcome"], any("landed"))
 		events := reuseEvents(t, e, run)
-		if len(events) != 1 || events[0]["name"] != "lint" {
-			t.Fatalf("resumed run reuse events: %v", events)
+		var names []string
+		for _, ev := range events {
+			names = append(names, ev["name"].(string))
 		}
+		eq(t, "resumed run reused checks", names, []string{"lint"})
 	}
 }
 
@@ -127,13 +132,12 @@ func TestAFixLoopRunsTheFailedCheckFirstAndTheSuiteOnce(t *testing.T) {
 		project.Check{Name: "first", Run: `echo first >> "$KBO_LOG"`},
 		project.Check{Name: "second", Run: `echo second >> "$KBO_LOG"; grep -qx fixed app.txt`})
 	write := func(content string) handler {
-		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content}, "finish", map[string]any{"summary": "done"})
+		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content})
 	}
 	e.prov.then(write("half\n"), write("fixed\n"))
 	e.build()
 	id := e.onlyRun()
 	eq(t, "outcome", e.result(id)["outcome"], any("landed"))
-	// The baseline, pass 1 in configured order, then pass 2: the check pass 1 failed, then the rest.
 	eq(t, "executions", executionsOf(t, log), []string{"first", "second", "first", "second", "second", "first"})
 }
 
@@ -143,7 +147,7 @@ func TestAPassWhoseFullSuiteFailsAfterItsTargetedCheckPassedIsNotGreen(t *testin
 		project.Check{Name: "first", Run: `echo first >> "$KBO_LOG"; ! grep -qx broken app.txt`},
 		project.Check{Name: "second", Run: `echo second >> "$KBO_LOG"; grep -qx broken app.txt`})
 	write := func(content string) handler {
-		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content}, "finish", map[string]any{"summary": "done"})
+		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content})
 	}
 	e.prov.then(write("half\n"), write("broken\n"), refused())
 	start := e.head()

@@ -76,8 +76,6 @@ func TestKReviewInvalidResumeRepaired(t *testing.T) {
 	eq(t, "no fresh review of unverified work", len(eventsNamed(e.events(child), "review_retry")), 0)
 	eq(t, "no fresh reviewer request", f.count(), requests)
 	res := e.result(child)
-	// The red repair is not reusable green evidence, so resume verifies it again: the base pass
-	// plus the build's and the resume's red verification of the repair.
 	eq(t, "the retained repair was verified red", res["passes"], any(float64(3)))
 	eq(t, "no fresh review", res["reviews"], any(float64(1)))
 }

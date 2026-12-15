@@ -1,47 +1,40 @@
 package build
 
 import (
-	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/project"
-	"github.com/KogenAI/kogen-executor/executor"
-	"github.com/KogenAI/kogen-executor/executor/conformance"
 )
 
 // The native builder stops on no tool-call repeats of a red verification pass (noprogress.go),
-// never on repeated tool calls: four identical continuing reads followed by finish complete.
+// never on repeated tool calls: four identical continuing reads followed by an edit complete.
 func TestNativeBuilderRepeatedCallsContinue(t *testing.T) {
 	t.Parallel()
 	raw, _ := json.Marshal(project.Role{Model: "gpt-6.1-sol", Effort: "medium"})
 	if string(raw) != `{"Provider":"","Model":"gpt-6.1-sol","Effort":"medium"}` {
 		t.Fatalf("default role JSON %s", raw)
 	}
-	root := conformance.NewCheckout(t)
-	home := physical(t, t.TempDir())
-	seedLogin(t, home)
-	prov := newFakeProvider(t)
+	e := newEnv(t, func(c *project.Config) { c.Checks = []project.Check{{Name: "done", Run: "test -f done.txt"}} })
+	script := []handler{}
 	for i := 0; i < 4; i++ {
-		prov.then(respondWith([]map[string]any{prov.call("read_file", map[string]any{"path": "a"})}, nil))
+		script = append(script, e.prov.calls("read_file", map[string]any{"path": "a"}))
 	}
-	prov.then(respondWith([]map[string]any{prov.call("finish", map[string]any{"summary": "done"})}, nil))
-	b := newConformanceAttempt(t, root, home, prov, true)
-	session, _ := nativeExecutor{b: b}.Start(context.Background(), executor.Task{Brief: executor.Brief{Stable: "s", Dynamic: "d"}}, nil)
-	if _, err := session.(*nativeSession).Round(context.Background(), executor.Input{}); err != nil || prov.count() != 5 {
-		t.Fatalf("%v %d", err, prov.count())
+	e.prov.then(append(script, e.prov.calls("write_file", map[string]any{"path": "done.txt", "content": "done\n"}))...)
+	if a := e.build(); a.exit != 0 || e.prov.count() != 5 {
+		t.Fatalf("exit %d %d\n%s", a.exit, e.prov.count(), a.shown())
 	}
-	data, err := os.ReadFile(filepath.Join(b.Run.Dir, "checkpoint.json"))
+	id := e.onlyRun()
+	data, err := os.ReadFile(e.runPath(id, "checkpoint.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(strings.ToLower(string(data)), "noprogress") {
 		t.Fatalf("checkpoint retains a fingerprint option: %s", data)
 	}
-	log, err := os.ReadFile(b.Run.LogPath)
+	log, err := os.ReadFile(e.runPath(id, "log.jsonl"))
 	if err != nil || strings.Contains(string(log), "native_no") {
 		t.Fatalf("log %s %v", log, err)
 	}

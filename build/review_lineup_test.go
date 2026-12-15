@@ -473,7 +473,7 @@ func TestClaudeLineupReviewRefusesResume(t *testing.T) {
 	// A resumed native-builder checkpoint with an external review role still reviews externally.
 	t.Run("native builder checkpoint", func(t *testing.T) {
 		t.Parallel()
-		e := newEnv(t)
+		e := newEnv(t, redUntilOK)
 		e.setRole("review", "  review:\n    executor: claude-code\n    model: claude-opus-5-5\n    effort: xhigh\n")
 		e.run("git", "commit", "-qm", "claude-code review")
 		e.approve()
@@ -483,7 +483,7 @@ func TestClaudeLineupReviewRefusesResume(t *testing.T) {
 		x.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
 			return executor.RoundResult{Structured: verdictJSON("approve")}, nil
 		}
-		p.replace(p.calls("finish", map[string]any{"summary": "done"}))
+		p.replace(p.calls("write_file", map[string]any{"path": "ok.txt", "content": "ok\n"}))
 		a := e.resume(id, func(in *ResumeInput) {
 			in.External = func(project.Role) (executor.Executor, error) { return x, nil }
 			in.Reviewer = nil

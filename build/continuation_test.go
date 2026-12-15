@@ -17,7 +17,7 @@ func TestContinuationRemainingWork(t *testing.T) {
 	e := newEnv(t, func(c *project.Config) {
 		c.Checks = []project.Check{{Name: "first", Run: "test -f app.txt"}, {Name: "second", Run: "true"}}
 	})
-	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	raw, err := os.ReadFile(filepath.Join(e.root, ".kogen/local/runs", id, "checkpoint.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestContinuationRemainingWork(t *testing.T) {
 
 func TestContinuationRequiresFreshAdmission(t *testing.T) {
 	e := newEnv(t)
-	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	s, _, _ := e.session()
 	in := ResumeInput{Deps: e.deps(), Project: e.root, ID: id}
 	binding := ContinuationBinding{Host: "host", Claim: "claim", Attempt: "attempt", RequestRevision: "rev3", RequestHash: "request"}
@@ -97,7 +97,7 @@ func TestContinuationRequiresFreshAdmission(t *testing.T) {
 
 func TestContinuationUnknownCheckpointFacts(t *testing.T) {
 	e := newEnv(t)
-	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	s, _, _ := e.session()
 	in := ResumeInput{Deps: e.deps(), Project: e.root, ID: id}
 	path := filepath.Join(e.root, ".kogen/local/runs", id, "checkpoint.json")
@@ -135,7 +135,7 @@ func TestContinuationUnknownCheckpointFacts(t *testing.T) {
 
 func TestContinuationStalePlanRefusedBeforeAdmission(t *testing.T) {
 	e := newEnv(t)
-	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	id, _ := e.interruptedAtRequest(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	s, _, _ := e.session()
 	in := ResumeInput{Deps: e.deps(), Project: e.root, ID: id}
 	binding := ContinuationBinding{Host: "host", Claim: "claim", Attempt: "attempt", RequestRevision: "rev3", RequestHash: "request"}

@@ -96,7 +96,7 @@ func TestNamedFeedbackBuilderRepair(t *testing.T) {
 	wrong := "package widget\n\nimport \"testing\"\n\nfunc TestWidgetBehaviour(t *testing.T) {\n\tif Name() != \"widget\" {\n\t\tt.Fatal(Name())\n\t}\n}\n"
 	missing := regexp.MustCompile(`\n\s+(Test\w+): did not run`)
 	e.prov.then(
-		e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": wrong}, "finish", map[string]any{"summary": "first"}),
+		e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": wrong}),
 		// The correction is chosen from the feedback the first round received.
 		func(w http.ResponseWriter, r *http.Request) {
 			reqs := e.prov.requests()
@@ -113,7 +113,7 @@ func TestNamedFeedbackBuilderRepair(t *testing.T) {
 				return
 			}
 			fixed := strings.Replace(wrong, "TestWidgetBehaviour", m[1], 1)
-			e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": fixed}, "finish", map[string]any{"summary": "second"})(w, r)
+			e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": fixed})(w, r)
 		},
 	)
 	a := e.build(func(in *Input) { in.Deps.Tools = tools })
@@ -169,19 +169,14 @@ func compatCapture(t *testing.T) (map[string]any, string) {
 	}
 	red := newEnv(t)
 	red.prov.then(
-		red.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		red.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "second"}),
+		red.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		red.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}),
 	)
 	if a := red.build(); a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
 	eq(t, "red build passes", red.result(red.onlyRun())["passes"], any(float64(2)))
-	var feedback string
-	for _, o := range red.prov.toolOutputs() {
-		if strings.HasPrefix(o, "Verification pass 1 is not green.") {
-			feedback = o
-		}
-	}
+	feedback := lastInput(red.prov.requests()[1])
 	req := pass.prov.requests()[0]
 	delete(req, "prompt_cache_key")
 	raw, err := json.Marshal(req)
@@ -227,7 +222,6 @@ func TestNamedFeedbackCompatibility(t *testing.T) {
 		if err := json.Unmarshal(raw, &want); err != nil {
 			t.Fatal(err)
 		}
-		want.Request["instructions"] = currentBuilderPrompt(want.Request["instructions"].(string))
 		eq(t, "ordinary assertion feedback", feedback, want.Feedback)
 		got, _ := json.Marshal(request)
 		exp, _ := json.Marshal(want.Request)
@@ -243,8 +237,8 @@ func TestNamedFeedbackCompatibility(t *testing.T) {
 		return "package widget\n\nimport \"testing\"\n\nfunc " + name + "(t *testing.T) {}\n"
 	}
 	e.prov.then(
-		e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": test("TestElsewhere")}, "finish", map[string]any{"summary": "wrong name"}),
-		e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": test("TestWidgetBehaves")}, "finish", map[string]any{"summary": "right"}),
+		e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": test("TestElsewhere")}),
+		e.prov.calls("write_file", map[string]any{"path": "widget/widget_test.go", "content": test("TestWidgetBehaves")}),
 	)
 	a := e.build(func(in *Input) { in.Deps.Tools = tools })
 	eq(t, "named-test build exit", a.exit, 0)
@@ -263,11 +257,6 @@ func TestNamedFeedbackCompatibility(t *testing.T) {
 func TestWholeIntentRedFeedbackEndsWithTheFinishReminder(t *testing.T) {
 	t.Parallel()
 	suffix := "\n\n" + finishReminder
-	_, native := compatCapture(t)
-	if !strings.HasSuffix(native, suffix) || strings.Count(native, finishReminder) != 1 {
-		t.Fatalf("native feedback %q", native)
-	}
-
 	e := newEnv(t)
 	e.useExecutor("")
 	f := newFakeExecutor(t, func(n int, ctx context.Context, root string, in executor.Input) (executor.RoundResult, error) {
@@ -283,7 +272,7 @@ func TestWholeIntentRedFeedbackEndsWithTheFinishReminder(t *testing.T) {
 	}
 
 	st, _ := stagedEnv(t, []string{"echo scoped-failure; exit 1"})
-	st.prov.then(st.prov.calls("write_file", map[string]any{"path": "unrelated.txt", "content": "1"}, "finish", map[string]any{"summary": "verify"}), refused())
+	st.prov.then(st.prov.calls("write_file", map[string]any{"path": "unrelated.txt", "content": "1"}), refused())
 	st.build()
 	req := st.prov.requests()
 	if len(req) < 2 {
@@ -292,21 +281,4 @@ func TestWholeIntentRedFeedbackEndsWithTheFinishReminder(t *testing.T) {
 	if got := lastInput(req[1]); !strings.Contains(got, "Stage foundation failed; remain at this stage.") || strings.Contains(got, finishReminder) {
 		t.Fatalf("stage feedback %q", got)
 	}
-}
-
-// currentBuilderPrompt updates only the deliberately changed policy in frozen request fixtures.
-func currentBuilderPrompt(s string) string {
-	s = strings.ReplaceAll(s, "write_file, finish and report_blocker", "write_file, replace_text, finish and report_blocker")
-	const old = "Kogen owns the complete acceptance/project gate at finish; avoid duplicating that whole gate in shell."
-	const replacement = "Never run the project\x27s complete test suite or the whole gate, because Kogen runs it at finish; run only focused tests of the files being changed."
-	const next = "- Implement exactly what the Intent asks."
-	const edit = "- Change existing files with write_file or replace_text, not with shell commands such as sed, perl, tee or here-documents. Rewrite a small file whole with write_file. Read a file too large for one read_file result in parts with start_line and end_line, and change it with replace_text. Never rewrite a file you have not read completely."
-	const finish = "- When the implementation is complete, call finish."
-	const keep = "- Keep behaviour the Intent does not name as changing: the output, diagnostics and error paths the current code already produces stay as they are, including on the code paths you rewrite. Before you finish, compare each rewritten path with the base version to confirm nothing the Intent left unmentioned was lost."
-	if strings.Contains(s, `\n`+next) {
-		s = strings.ReplaceAll(strings.ReplaceAll(s, old, replacement), next, edit+`\n`+next)
-		return strings.ReplaceAll(s, finish, keep+`\n`+finish)
-	}
-	s = strings.ReplaceAll(strings.ReplaceAll(s, old, replacement), next, edit+"\n"+next)
-	return strings.ReplaceAll(s, finish, keep+"\n"+finish)
 }

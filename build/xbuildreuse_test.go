@@ -17,7 +17,7 @@ func TestGreenCheckIsReusedAcrossBuilds(t *testing.T) {
 	landed := func() string {
 		t.Helper()
 		e.approve()
-		e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+		e.prov.then(prose("done"))
 		before := e.runIDs()
 		a := e.build()
 		if a.exit != 0 {

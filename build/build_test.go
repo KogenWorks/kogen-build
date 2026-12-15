@@ -17,7 +17,7 @@ import (
 
 // landScript writes the candidate and finishes.
 func landScript(f *fakeProvider) []handler {
-	return []handler{f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "finish", map[string]any{"summary": "done"})}
+	return []handler{f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"})}
 }
 
 func TestBuildLandsOneCommitWithTheIntentTrailer(t *testing.T) {
@@ -186,7 +186,7 @@ func TestBuilderRequestCarriesTheIntentAndTools(t *testing.T) {
 	for _, tl := range req["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	eq(t, "tools", strings.Join(names, ","), "shell,read_file,view_image,write_file,replace_text,finish,report_blocker")
+	eq(t, "tools", strings.Join(names, ","), "shell,read_file,view_image,write_file,replace_text,report_blocker")
 }
 
 func TestRedVerificationIsFedBackToTheSameBuilderAndRepaired(t *testing.T) {
@@ -196,8 +196,8 @@ func TestRedVerificationIsFedBackToTheSameBuilderAndRepaired(t *testing.T) {
 		c.Checks = []project.Check{{Name: "count", Run: "printf 'check\\n' >> " + "/dev/null"}}
 	})
 	e.prov.then(
-		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}, "finish", map[string]any{"summary": "first"}),
-		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}, "finish", map[string]any{"summary": "second"}),
+		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}),
+		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}),
 	)
 	a := e.build()
 	if a.exit != 0 {
@@ -206,7 +206,7 @@ func TestRedVerificationIsFedBackToTheSameBuilderAndRepaired(t *testing.T) {
 	id := e.onlyRun()
 	res := e.result(id)
 	eq(t, "passes", res["passes"], any(float64(2)))
-	eq(t, "repairs", res["repairs"], any(float64(1)))
+	eq(t, "repairs", res["repairs"], any(float64(0)))
 	reqs := e.prov.requests()
 	if len(reqs) != 2 {
 		t.Fatalf("%d requests", len(reqs))
@@ -215,23 +215,13 @@ func TestRedVerificationIsFedBackToTheSameBuilderAndRepaired(t *testing.T) {
 	if len(second) <= len(first) {
 		t.Fatalf("the second request must carry the whole conversation (%d, %d)", len(first), len(second))
 	}
-	feedback := ""
-	for _, o := range e.prov.toolOutputs() {
-		if strings.HasPrefix(o, "Verification pass 1 is not green.") {
-			feedback = o
-		}
-	}
-	if feedback == "" {
-		t.Fatalf("no verification feedback in %q", e.prov.toolOutputs())
-	}
-	contains(t, "feedback", feedback, "acceptance ("+filepath.Join(e.aux, "accept.sh")+"): failed, exit status 1")
-	contains(t, "feedback", feedback, "not run because an earlier item failed: count")
+	feedback := lastInput(reqs[1])
+	contains(t, "feedback", feedback, "Goal not reached. Unmet items:\n- failed: First (line 2)\n- failed: Second (line 5)\n- check not run: count")
 	lines := a.errs.String()
-	contains(t, "progress", lines, "kogen: building (round 2)")
 	contains(t, "progress", lines, "kogen: pass 1: acceptance failed (2 of 2 scenarios: First:2, Second:5); not run because an earlier item failed: count")
 	contains(t, "progress", lines, "kogen: pass 2: all checks passed")
 	contains(t, "stdout", a.out.String(), "  checks: acceptance 2/2, model not applicable, count passed\n")
-	contains(t, "stdout", a.out.String(), "  repairs: 1 ")
+	contains(t, "stdout", a.out.String(), "  repairs: 0 ")
 }
 
 func TestFixersRunOncePerRound(t *testing.T) {
@@ -341,7 +331,7 @@ func TestTheBuildLockIsHeldAndRefusesASecondBuild(t *testing.T) {
 
 func TestDefaultShellRequestAndReplayCompatibility(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t)
+	e := newEnv(t, unmetUntilCandidate)
 	call := e.prov.call("shell", map[string]any{"command": "printf exact"})
 	e.prov.then(sse(call))
 	e.prov.then(landScript(e.prov)...)
@@ -351,7 +341,7 @@ func TestDefaultShellRequestAndReplayCompatibility(t *testing.T) {
 	}
 	reqs := e.prov.requests()
 	defs, _ := reqs[0]["tools"].([]any)
-	expected := agent.AsAny(BuilderToolDefinitions(builderDefs...))
+	expected := agent.AsAny(BuilderToolDefinitions("shell", "read_file", "view_image", "write_file", "replace_text", ReportBlockerTool))
 	got, _ := json.Marshal(defs)
 	want, _ := json.Marshal(expected)
 	if !bytes.Equal(got, want) {

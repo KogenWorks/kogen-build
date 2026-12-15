@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
 )
 
 // The defaults of the native builder and the independent review: tool results bounded at 16384
@@ -102,7 +104,9 @@ func TestLoopKnobsNativeBuilder(t *testing.T) {
 	t.Parallel()
 	t.Run("a long tool result is cut within 16384 bytes and still delivered", func(t *testing.T) {
 		t.Parallel()
-		e := newEnv(t)
+		e := newEnv(t, func(c *project.Config) {
+			c.Checks = []project.Check{{Name: "candidate", Run: "grep -qx candidate app.txt"}}
+		})
 		e.prov.then(e.prov.calls("shell", map[string]any{"command": knobShell}))
 		e.prov.then(landScript(e.prov)...)
 		a := e.build()
@@ -166,7 +170,7 @@ func TestLoopKnobsReview(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)
 		f := e.prov
-		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": bigApp}, "finish", map[string]any{"summary": "done"}))
+		f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": bigApp}))
 		f.then(submit(f, "approve"))
 		if a := e.reviewed(); a.exit != 0 {
 			t.Fatalf("exit %d: %s", a.exit, a.shown())
