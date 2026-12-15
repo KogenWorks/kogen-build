@@ -90,8 +90,7 @@ func (b *Attempt) reuseShadowOff() bool {
 	return st.unavailable
 }
 
-// reuseReceiptPath is the receipt file, directly under the repository's git common directory
-// (next to kogen-baselines).
+// reuseReceiptPath is the receipt file, directly under the repository's git common directory.
 func reuseReceiptPath(root string) (string, error) {
 	cmd := exec.Command("git", "rev-parse", "--git-common-dir")
 	cmd.Dir = root
