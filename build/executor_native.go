@@ -266,7 +266,7 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 	}
 	if b.goalActive() {
 		rd.Instructions = promptFile("goal-builder")
-		g, err := b.goalLoop(rd, role, hooks)
+		g, err := b.goalLoop(rd, role, hooks, func() []any { return base })
 		if err != nil {
 			return executor.RoundResult{}, err
 		}

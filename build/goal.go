@@ -18,7 +18,23 @@ func (b *Attempt) goalActive() bool {
 	return b.ext == nil
 }
 
-func (b *Attempt) runGoal(ctx context.Context) ([]string, error) {
+func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
+	if b.Continuation.Request {
+		if err := b.Save(Continuation{Stage: StageBuilder, Input: base}); err != nil {
+			return nil, err
+		}
+	}
+	if b.StageProgress != nil && b.StageProgress.Phase == phaseStage {
+		feedback, landed, err := b.stageGate(ctx)
+		if err != nil {
+			return nil, err
+		}
+		b.goalLanded = landed
+		if landed {
+			return nil, nil
+		}
+		return []string{feedback}, nil
+	}
 	pass, err := b.Verify(ctx)
 	if err != nil {
 		return nil, err
@@ -82,7 +98,7 @@ func (b *Attempt) diffSoFar() string {
 	return diff
 }
 
-func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks) (*loop.GoalLoop, error) {
+func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, base func() []any) (*loop.GoalLoop, error) {
 	brief, err := b.brief()
 	if err != nil {
 		return nil, err
@@ -92,7 +108,7 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks) (
 		Requester: attemptRequester{b, role},
 		Hooks:     hooks,
 		Goal: func(ctx context.Context) ([]string, error) {
-			return b.runGoal(ctx)
+			return b.runGoal(ctx, base())
 		},
 		Tree: func(ctx context.Context) (string, error) {
 			return snapshotTree(b.checkRepo(), b.Start, b.Excluded)

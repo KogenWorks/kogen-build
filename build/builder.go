@@ -285,6 +285,9 @@ func validBlocker(args map[string]any, baseline []string) bool {
 // roundEnd runs the fixers once, then passes and reviews until the builder has work again
 // (feedback) or the Build landed.
 func (b *Attempt) roundEnd(ctx context.Context) (feedback string, landed bool, err error) {
+	if b.goalLanded {
+		return "", true, nil
+	}
 	stage := ""
 	if b.StageProgress != nil && b.StageProgress.Phase == phaseStage {
 		stage = b.StagePlan[len(b.StageProgress.Completed)].ID
