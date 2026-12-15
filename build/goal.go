@@ -51,7 +51,11 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 		return nil, err
 	}
 	b.goalPass = &pass
-	return b.goalList(pass)
+	list, err := b.goalList(pass)
+	if len(list) != 0 && !hostFailed(pass) {
+		b.Repairs++
+	}
+	return list, err
 }
 
 func (b *Attempt) goalList(pass verify.Pass) ([]string, error) {

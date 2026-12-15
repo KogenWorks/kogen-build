@@ -157,3 +157,15 @@ func TestGoalItemsCarryFailureDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalCountsARepairForARedPass(t *testing.T) {
+	t.Parallel()
+	e := newGoalEnv(t)
+	e.prov.then(says("one."))
+	e.prov.then(landScript(e.prov)...)
+	a := e.build()
+	if a.exit != 0 {
+		t.Fatalf("exit %d %s", a.exit, a.shown())
+	}
+	eq(t, "repairs", e.result(e.onlyRun())["repairs"], any(float64(1)))
+}

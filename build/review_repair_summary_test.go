@@ -70,7 +70,7 @@ func TestLandedSummaryOmitsLineForBuilderRepair(t *testing.T) {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
 	out := a.out.String()
-	if !strings.Contains(out, "  repairs: 0 ") || strings.Contains(out, "review repaired") {
+	if !strings.Contains(out, "  repairs: 1 ") || strings.Contains(out, "review repaired") {
 		t.Fatalf("summary:\n%s", out)
 	}
 }
@@ -100,7 +100,7 @@ func TestLandedSummaryNamesNativeReviewRepair(t *testing.T) {
 	}
 	lines := landedLines(a.out.String())
 	i := indexOfLinePrefix(lines, "  review: approved")
-	if i < 0 || lines[i+1] != "  review repaired: app.txt" || !strings.HasPrefix(lines[i+2], "  repairs: 0 ") {
+	if i < 0 || lines[i+1] != "  review repaired: app.txt" || !strings.HasPrefix(lines[i+2], "  repairs: 1 ") {
 		t.Fatalf("summary:\n%s", a.out.String())
 	}
 

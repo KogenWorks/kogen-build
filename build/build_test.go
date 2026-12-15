@@ -206,7 +206,7 @@ func TestRedVerificationIsFedBackToTheSameBuilderAndRepaired(t *testing.T) {
 	id := e.onlyRun()
 	res := e.result(id)
 	eq(t, "passes", res["passes"], any(float64(2)))
-	eq(t, "repairs", res["repairs"], any(float64(0)))
+	eq(t, "repairs", res["repairs"], any(float64(1)))
 	reqs := e.prov.requests()
 	if len(reqs) != 2 {
 		t.Fatalf("%d requests", len(reqs))
