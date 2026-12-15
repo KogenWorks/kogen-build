@@ -98,7 +98,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		"# Protected paths\n\n" +
 		protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
 		manifestNotice + "\n\n" +
-		sharedSupportNotice + "\n\n" + historicalFilesNotice + "\n\n"
+		sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
 	files, err := b.repo.OK("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
 		return executor.Brief{}, err
@@ -505,4 +505,13 @@ func (b *Attempt) toolProgress(name, path string, failed bool) {
 		line += " " + path
 	}
 	b.s.Progress(line + " " + status)
+}
+
+// historyNotice preserves the ordinary warning unless the approved text grants retirement.
+func (b *Attempt) historyNotice() string {
+	owners, files, scenarios := retirementSentences(b.IntentText)
+	if len(owners)+len(files)+len(scenarios) == 0 {
+		return historicalFilesNotice + " If historical files obstruct the work, report the owner and paths; ask for them to be named for retirement in the request and carried into the approved Intent before attempting edits."
+	}
+	return `Files of another Intent and its owned steps and drivers must not be edited. Only files expressly retired by this approved Intent may be deleted, never edited; the frozen approved baseline is not released. Use shell rm to delete authorized files. All other historical files remain protected. If historical files obstruct the work, report the owner and paths; ask for them to be named for retirement in the request and carried into the approved Intent before attempting edits. A new step file needs its own world key rather than a shared fixture key. The Intent's own folder under .kogen/intents and newly added files remain editable.`
 }

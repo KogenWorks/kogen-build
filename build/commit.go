@@ -57,6 +57,10 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	if err := b.historyIntact(tree); err != nil {
 		return false, err
 	}
+	_, retired, owners, err := b.historicalChanges(tree)
+	if err != nil {
+		return false, err
+	}
 	headTree, err := b.repo.Resolve(b.Start + "^{tree}")
 	if err != nil {
 		return false, err
@@ -128,6 +132,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		b.s.Puts(fmt.Sprintf("landed %s %s (Build %s)", b.Slug, short(commit), b.Run.ID))
 		b.s.Puts("  build model: " + roleIdentity(b.Config.Models["build"]))
 		b.s.Puts("  review model: " + roleIdentity(b.Config.Models["review"]))
+	}
+	for _, p := range retired {
+		b.s.Puts("  retired " + owners[p] + ": " + p)
 	}
 	b.s.Puts("  checks: " + pass.ChecksLine())
 	for _, line := range b.comparisonLines() {

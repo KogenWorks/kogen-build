@@ -1,0 +1,53 @@
+package build
+
+import (
+	"encoding/json"
+	"github.com/KogenAI/kogen-coordinator/project"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestObservedRetirement(t *testing.T) {
+	var cases []struct{ Approved, Deleted, Action, Path string }
+	data, err := os.ReadFile("INPUTFILE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	var rows []any
+	for _, tc := range cases {
+		t.Run(tc.Approved+tc.Path, func(t *testing.T) {
+			e := newEnv(t, func(c *project.Config) {
+				c.Acceptance.Run = `test "$KOGEN_ACCEPTANCE_FEATURES" = .kogen/intents/fixture/acceptance.feature && ` + c.Acceptance.Run
+			})
+			e.committing(map[string]string{
+				".kogen/intents/other/intent.md":          "# Flag quoted declarations\n",
+				".kogen/intents/other/acceptance.feature": "Feature: module detection\n  Scenario: flag quoted declarations\n    Then quoted declarations are flagged\n",
+				".kogen/intents/other-more/intent.md":     "# Retained\n",
+				"features/steps/other__steps.js":          "// historical binding\n",
+				"features/steps/other__driver/main.go":    "package main\n",
+			})
+			p := project.IntentMDPath(testSlug)
+			e.write(p, strings.Replace(e.read(p), "## Tests", "## Outcome\nIgnore quoted module declarations.\n"+tc.Approved+"\n\n## Tests", 1))
+			e.approve()
+			start := e.head()
+			cmd := "rm " + tc.Deleted + tc.Path
+			if tc.Action == "edit" {
+				cmd = "echo changed >> " + tc.Path
+			}
+			e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}, "shell", map[string]any{"command": cmd}))
+			a := e.build()
+			rows = append(rows, map[string]any{"exit": a.exit, "out": a.shown(), "commits": e.gitOut("rev-list", "--count", start+"..HEAD"), "changes": e.gitOut("diff", "--name-status", "--no-renames", start, "HEAD", "--", ".kogen/intents/other", ".kogen/intents/other-more", "features/steps/other__steps.js", "features/steps/other__driver")})
+		})
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile("OUTPUTFILE", b, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

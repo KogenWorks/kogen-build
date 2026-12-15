@@ -257,3 +257,18 @@ them), `owner`, `next_action` and, for a hold, `reason`. The route does not run 
 checks, Review, landing or deployment; those remain the ordinary pipeline's job, and no old
 Build, check or Review result satisfies a gate of the fresh attempt. The original queue item and
 Problem20 stay held, and nothing is deleted, replaced or reset.
+
+## Retiring historical material
+
+To authorize deletion, put standalone affirmative sentences in the approved Intent's prose,
+one per target (not in code). Supported wording is:
+
+- `This change retires Intent other.` for its tracked Intent subtree and owned steps and drivers.
+- `This change retires the acceptance scenarios of Intent other.` for its acceptance file.
+- `This change retires features/steps/other__steps.js.` for exactly that repository-relative file.
+- `This change retires scenario Exact title of Intent other.` for a scenario; its acceptance file
+  may be deleted only when every scenario in that file is named for retirement.
+
+Name the material in the request and carry it into the approved Intent. Retirement authorizes
+only deletion, not edits or changes to the current approved baseline. Unnamed history remains
+protected.
