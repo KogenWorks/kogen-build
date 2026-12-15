@@ -33,6 +33,14 @@ func TestGoalRequiresEveryCheckGreen(t *testing.T) {
 	}
 }
 
+func TestGoalNamesMovedFiles(t *testing.T) {
+	t.Parallel()
+	got := goalFailures(verify.Pass{Clean: true, Green: true, Moved: []string{"calc.py", "util.py"}})
+	if len(got) != 1 || !strings.Contains(got[0], "files changed while checks ran: calc.py, util.py") {
+		t.Fatalf("moved files are named: %v", got)
+	}
+}
+
 func newGoalEnv(t *testing.T) *env {
 	return newEnv(t, func(c *project.Config) {
 		c.Checks = []project.Check{{Name: "gate", Run: "grep -q candidate app.txt"}}

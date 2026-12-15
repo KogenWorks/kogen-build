@@ -54,7 +54,11 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 
 func goalFailures(pass verify.Pass) []string {
 	if !pass.Clean || len(pass.Moved) != 0 {
-		return []string{"Verification changed the worktree. Restore a stable tree and run all checks again."}
+		item := "Verification changed the worktree. Restore a stable tree and run all checks again."
+		if len(pass.Moved) != 0 {
+			item += " files changed while checks ran: " + strings.Join(pass.Moved, ", ")
+		}
+		return []string{item}
 	}
 	if pass.Green && len(pass.NotRun) == 0 && len(pass.Failing) == 0 && !slices.ContainsFunc(slices.Concat(pass.Setup, pass.Checks), func(c verify.CommandResult) bool { return c.Status != 0 }) {
 		return nil
