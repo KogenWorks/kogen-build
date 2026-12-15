@@ -590,7 +590,7 @@ func TestShortenTieBreakTakesTheLaterOutputOfEqualSizeFirst(t *testing.T) {
 	}
 	// An opening that fills the window up to a few thousand bytes below the ceiling: the
 	// reset window with two 6000-byte outputs does not fit, one shortened output does.
-	m, err := tools.Measure(b.bodyOf(defaultRole(), "p", []any{}, nil, "build"), providerRole(defaultRole()))
+	m, err := measure(b.bodyOf(defaultRole(), "p", []any{}, nil, "build"), defaultRole())
 	if err != nil {
 		t.Fatal(err)
 	}

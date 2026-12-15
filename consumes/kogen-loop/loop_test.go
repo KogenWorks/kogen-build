@@ -145,11 +145,11 @@ func TestLoopRunEngineOrderAndHookArguments(t *testing.T) {
 	want := []string{
 		"request:1", "response:gpt-6.1-sol:6:1",
 		"before:report_blocker", "handle:report_blocker", "after:report_blocker:false:noted: stuck",
-		"before:write_file", "handle:pass:write_file", "after:write_file:false:ok",
+		"before:write_file", "handle:pass:write_file", "after:write_file:false:ok: created a.txt (4 bytes)",
 		"before:read_file", "handle:pass:read_file", "after:read_file:false:(cut)",
 		"before:write_file", "handle:pass:write_file", "after:write_file:false:refused: protected.txt is part of the approved acceptance baseline",
 		"before:finish", "after:finish:true:",
-		"before:write_file", "handle:pass:write_file", "after:write_file:false:ok",
+		"before:write_file", "handle:pass:write_file", "after:write_file:false:ok: created b.txt (4 bytes)",
 	}
 	if !reflect.DeepEqual(events, want) {
 		t.Fatalf("loop.Hooks: events\n got %q\nwant %q", events, want)
@@ -186,7 +186,7 @@ func TestLoopRunEngineOrderAndHookArguments(t *testing.T) {
 		}
 		answered[m["call_id"]] = m["output"]
 	}
-	if _, ok := answered["call-5"]; ok || answered["call-1"] != "noted: stuck" || answered["call-2"] != "ok" {
+	if _, ok := answered["call-5"]; ok || answered["call-1"] != "noted: stuck" || answered["call-2"] != "ok: created a.txt (4 bytes)" {
 		t.Errorf("loop.Result.Input: outputs %v (the handled call is answered with its output, the terminal call is not answered)", answered)
 	}
 	for name, text := range map[string]string{"a.txt": "one\n", "b.txt": "two\n"} {

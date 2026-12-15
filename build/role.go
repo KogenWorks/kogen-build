@@ -4,6 +4,7 @@ import (
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-executor/core"
 	"github.com/KogenAI/kogen-loop/provider"
+	"github.com/KogenAI/kogen-loop/tools"
 )
 
 // providerRole is a configured role as the provider needs it.
@@ -21,4 +22,13 @@ func responseTokens(role project.Role, resp *provider.Response) core.Tokens {
 	}
 	u := resp.Usage
 	return core.Tokens{Input: core.Count(u.Input), Cached: core.Count(u.Cached), Output: core.Count(u.Output), Reasoning: core.Count(u.Reasoning)}
+}
+
+func measure(body map[string]any, r project.Role) (tools.Measurement, error) {
+	m, err := tools.Measure(body, providerRole(r))
+	if m.InputBudgetBytes > tools.InputBudgetBytes {
+		m.InputBudgetBytes = tools.InputBudgetBytes
+		m.Fits = m.RenderedBytes <= m.InputBudgetBytes
+	}
+	return m, err
 }

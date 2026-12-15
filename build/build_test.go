@@ -186,7 +186,7 @@ func TestBuilderRequestCarriesTheIntentAndTools(t *testing.T) {
 	for _, tl := range req["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	eq(t, "tools", strings.Join(names, ","), "shell,read_file,view_image,write_file,finish,report_blocker")
+	eq(t, "tools", strings.Join(names, ","), "shell,read_file,view_image,write_file,replace_text,finish,report_blocker")
 }
 
 func TestRedVerificationIsFedBackToTheSameBuilderAndRepaired(t *testing.T) {

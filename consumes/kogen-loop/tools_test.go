@@ -159,7 +159,7 @@ func TestToolsRunsTheBuildersCalls(t *testing.T) {
 	}
 
 	// write_file under Root, relative; read_file numbers lines.
-	if got := run(t, tl, "write_file", map[string]any{"path": "dir/new.txt", "content": "one\ntwo\n"}); got != "ok" {
+	if got := run(t, tl, "write_file", map[string]any{"path": "dir/new.txt", "content": "one\ntwo\n"}); got != "ok: created dir/new.txt (8 bytes)" {
 		t.Errorf("tools.Tools.Root: write_file = %q", got)
 	}
 	if b, err := os.ReadFile(filepath.Join(root, "dir", "new.txt")); err != nil || string(b) != "one\ntwo\n" {
@@ -481,16 +481,16 @@ func TestToolsMeasureAgainstTheInputBudget(t *testing.T) {
 		t.Fatalf("tools.InputBudgetBytes = %d, tools.OutputReserveTokens = %d", tools.InputBudgetBytes, tools.OutputReserveTokens)
 	}
 	// {"x":"<n a's>"} is n+8 bytes.
-	fit, err := tools.Measure(map[string]any{"x": strings.Repeat("a", 524288-8)})
+	fit, err := tools.Measure(map[string]any{"x": strings.Repeat("a", provider.DefaultInputBudgetBytes-8)})
 	var _ int = fit.RenderedBytes
 	var _ int = fit.InputBudgetBytes
 	var _ bool = fit.Fits
-	if err != nil || fit.RenderedBytes != 524288 || fit.InputBudgetBytes != 524288 || fit.OutputReserveTokens != 131072 || !fit.Fits {
+	if err != nil || fit.RenderedBytes != provider.DefaultInputBudgetBytes || fit.InputBudgetBytes != provider.DefaultInputBudgetBytes || fit.OutputReserveTokens != 131072 || !fit.Fits {
 		t.Fatalf("tools.Measure at the ceiling: %+v, %v", fit, err)
 	}
 	var m tools.Measurement = fit
-	over, err := tools.Measure(map[string]any{"x": strings.Repeat("a", 524288-7)})
-	if err != nil || over.RenderedBytes != 524289 || over.Fits || over.InputBudgetBytes != m.InputBudgetBytes {
+	over, err := tools.Measure(map[string]any{"x": strings.Repeat("a", provider.DefaultInputBudgetBytes-7)})
+	if err != nil || over.RenderedBytes != provider.DefaultInputBudgetBytes+1 || over.Fits || over.InputBudgetBytes != m.InputBudgetBytes {
 		t.Fatalf("tools.Measure one byte over: %+v, %v", over, err)
 	}
 	// The rendered size is the JSON the provider receives: a request body measures as its bytes.
@@ -500,11 +500,11 @@ func TestToolsMeasureAgainstTheInputBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := tools.Measure(body, chatgptRole)
-	if err != nil || got.RenderedBytes != len(enc) || !got.Fits || got.InputBudgetBytes > tools.InputBudgetBytes || got.InputBudgetBytes <= 0 {
+	if err != nil || got.RenderedBytes != len(enc) || !got.Fits || got.InputBudgetBytes > provider.DefaultInputBudgetBytes || got.InputBudgetBytes <= 0 {
 		t.Errorf("tools.Measure of a request body with its role = %+v, %v (%d bytes of JSON)", got, err, len(enc))
 	}
 	unknown, err := tools.Measure(map[string]any{"x": "y"}, provider.Role{Provider: "openai-compatible", Model: "no-such-model", BaseURL: "https://x.example.invalid/v1"})
-	if err != nil || unknown.InputBudgetBytes != tools.InputBudgetBytes || !unknown.Fits {
+	if err != nil || unknown.InputBudgetBytes != provider.DefaultInputBudgetBytes || !unknown.Fits {
 		t.Errorf("tools.Measure with a role of an unknown family = %+v, %v", unknown, err)
 	}
 }
@@ -676,5 +676,32 @@ func TestToolsDeliverReportsWhatBecameOfTheImages(t *testing.T) {
 	}
 	if resp, err := tools.Deliver(input, "build", nil, func() (*provider.Response, error) { return response, nil }); err != nil || resp != response {
 		t.Errorf("tools.Deliver without a sink: %v, %v", resp, err)
+	}
+}
+
+func TestToolsReplaceTextChangesExactlyOneOccurrence(t *testing.T) {
+	root := repo(t, map[string]string{"f.txt": "one\ntwo\nthree\n", "d.txt": "x\nx\n"})
+	s, _, _ := newSession(t)
+	tl := &tools.Tools{Root: root, Session: s, Enabled: []string{"read_file", "write_file", "replace_text"}}
+	call := func(path, old, new string) (tools.Output, error) {
+		return tl.Run("replace_text", map[string]any{"path": path, "old_text": old, "new_text": new})
+	}
+	if _, err := call("f.txt", "two", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "f.txt")); string(b) != "one\n2\nthree\n" {
+		t.Errorf("f.txt = %q", b)
+	}
+	for _, c := range []struct{ path, old, want string }{
+		{"f.txt", "absent", "error: f.txt: old_text not found"},
+		{"d.txt", "x", "error: d.txt: old_text is ambiguous: it occurs 2 times, starting on lines 1, 2"},
+	} {
+		out, err := call(c.path, c.old, "y")
+		if err != nil || out.Text != c.want {
+			t.Errorf("replace_text %s %q = %q, %v", c.path, c.old, out.Text, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "d.txt")); string(b) != "x\nx\n" {
+		t.Errorf("d.txt changed: %q", b)
 	}
 }

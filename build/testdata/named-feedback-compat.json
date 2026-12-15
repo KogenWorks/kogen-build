@@ -36,6 +36,9 @@
     "loop_tool_definition": "write_file"
    },
    {
+    "loop_tool_definition": "replace_text"
+   },
+   {
     "description": "Say the implementation is complete. Kogen then runs the fixers and every check, and a reviewer reviews the code; failures come back to you.",
     "name": "finish",
     "parameters": {

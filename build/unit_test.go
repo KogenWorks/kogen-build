@@ -446,10 +446,10 @@ func TestMeasureIsTheExactUTF8SizeOfTheCompleteRequestWithInclusiveBoundaries(t 
 	for _, c := range []struct {
 		bytes int
 		fits  bool
-	}{{524_287, true}, {524_288, true}, {524_289, false}} {
+	}{{provider.DefaultInputBudgetBytes - 1, true}, {provider.DefaultInputBudgetBytes, true}, {provider.DefaultInputBudgetBytes + 1, false}} {
 		body["padding"] = strings.Repeat("x", c.bytes-empty.RenderedBytes)
 		m, _ := tools.Measure(body)
-		if m.RenderedBytes != c.bytes || m.InputBudgetBytes != 524_288 || m.OutputReserveTokens != 131_072 || m.Fits != c.fits {
+		if m.RenderedBytes != c.bytes || m.InputBudgetBytes != provider.DefaultInputBudgetBytes || m.OutputReserveTokens != 131_072 || m.Fits != c.fits {
 			t.Fatalf("%d: %+v", c.bytes, m)
 		}
 	}

@@ -215,13 +215,13 @@ func (b *Attempt) prepareContext(owner string, role project.Role, instructions s
 	}
 	state := b.WorkingContext[owner]
 	if owner == "build" && state == nil {
-		m, err := agent.Measure(b.bodyOf(role, instructions, input, tools, owner), providerRole(role))
+		m, err := measure(b.bodyOf(role, instructions, input, tools, owner), role)
 		if err != nil {
 			return nil, err
 		}
 		if !m.Fits {
 			input, err = b.fitInventory(input, func(candidate []any) (bool, error) {
-				m, err := agent.Measure(b.bodyOf(role, instructions, candidate, tools, owner), providerRole(role))
+				m, err := measure(b.bodyOf(role, instructions, candidate, tools, owner), role)
 				return m.Fits, err
 			})
 			if err != nil {
@@ -239,7 +239,7 @@ func (b *Attempt) prepareContext(owner string, role project.Role, instructions s
 		}
 		state = &OwnerContext{Mandatory: core.NonNil(mandatory), Observations: []any{}, History: []HistoryRef{}}
 	}
-	measured, err := agent.Measure(b.bodyOf(role, instructions, input, tools, owner), providerRole(role))
+	measured, err := measure(b.bodyOf(role, instructions, input, tools, owner), role)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +386,7 @@ func (b *Attempt) prepareContext(owner string, role project.Role, instructions s
 		message := map[string]any{"role": "user", "content": resetMarker + string(encoded)}
 		w.mandatory = append(slices.Clone(state.Mandatory), message)
 		w.reduced = append(slices.Clone(w.mandatory), thinking.Strip(newestExchange(sent))...)
-		next, err := agent.Measure(b.bodyOf(role, instructions, w.reduced, tools, owner), providerRole(role))
+		next, err := measure(b.bodyOf(role, instructions, w.reduced, tools, owner), role)
 		return w, next, err
 	}
 	var window resetWindow
@@ -410,7 +410,7 @@ func (b *Attempt) prepareContext(owner string, role project.Role, instructions s
 			return nil, err
 		}
 	}
-	mand, err := agent.Measure(b.bodyOf(role, instructions, window.mandatory, tools, owner), providerRole(role))
+	mand, err := measure(b.bodyOf(role, instructions, window.mandatory, tools, owner), role)
 	if err != nil {
 		return nil, err
 	}
