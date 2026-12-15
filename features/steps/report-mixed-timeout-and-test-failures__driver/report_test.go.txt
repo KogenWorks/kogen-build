@@ -1,0 +1,34 @@
+package build
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+func TestTimeoutReportWitness(t *testing.T) {
+	const timeout = "panic: test timed out after 10m0s\n\trunning tests:\n\t\tTestRunning (10m0s)\nFAIL\tprovider\t600s\n"
+	const failed = "--- FAIL: TestSessionCacheIdentityIsTheSessionID (0.01s)\n    --- FAIL: TestSessionCacheIdentityIsTheSessionID/opencode-go (0.01s)\n        session_cache_identity_test.go:99: loop/invalid_task\n"
+	for _, tc := range []struct{ name, first, second string }{
+		{"mixed", failed + timeout, timeout + failed},
+		{"only", timeout, timeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			b := &Attempt{State: State{Run: &Run{ID: "4e9de41c", Dir: dir, LogPath: filepath.Join(dir, "log.jsonl")}}}
+			for i, output := range []string{tc.first, tc.second} {
+				err := b.hostOrBaseStop(verify.Pass{N: 5 + i, Tree: "candidate-tree", Checks: []verify.CommandResult{{Name: "go-test", Command: "go test ./...", Status: 1, Output: output}}})
+				e, _ := sys.AsError(err)
+				data, encodeErr := json.Marshal(e)
+				if encodeErr != nil {
+					t.Fatal(encodeErr)
+				}
+				fmt.Printf("REPORT %s %s\n", tc.name, data)
+			}
+		})
+	}
+}

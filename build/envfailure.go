@@ -68,13 +68,30 @@ func (b *Attempt) hostOrBaseStop(pass verify.Pass) error {
 	}
 	passes := []int{previous.pass, pass.N}
 	b.Run.Event(map[string]any{"event": "host_or_base_failure", "check": stop.Name, "failure": failure, "passes": passes})
-	e := sys.Fail("environment", "host_or_base_failure",
-		"check "+stop.Name+" failed the same way in verification passes "+itoa(passes[0])+" and "+itoa(passes[1])+": "+failure+
-			"; this failure is in the host or the base, not in the candidate, so no further builder round was requested; edits are left in place", 3)
+	detail := "check " + stop.Name + " failed the same way in verification passes " + itoa(passes[0]) + " and " + itoa(passes[1]) + ": " + failure
 	next := "Fix the host or the base (for example, run the check when no other test suite is running), " +
 		"then `kogen intent resume " + b.Run.ID + "` verifies this candidate again, or start a fresh Build."
+	if envFailureKind(failure) == "timeout" {
+		for _, line := range strings.Split(stop.Output, "\n") {
+			line = strings.TrimSpace(line)
+			if name, ok := strings.CutPrefix(line, "--- FAIL: "); ok {
+				if fields := strings.Fields(name); len(fields) > 0 {
+					detail += "; failed test " + fields[0]
+				}
+			}
+		}
+		next = "`kogen intent resume " + b.Run.ID + "` verifies this candidate again, or start a fresh Build."
+		detail += "; no further builder round was requested; edits are left in place"
+	} else {
+		detail += "; this failure is in the host or the base, not in the candidate, so no further builder round was requested; edits are left in place"
+	}
+	e := sys.Fail("environment", "host_or_base_failure", detail, 3)
 	if why := b.builderResumeRefusal(); why != "" {
-		next = "Fix the host or the base. " + why + "."
+		if envFailureKind(failure) == "timeout" {
+			next = why + "."
+		} else {
+			next = "Fix the host or the base. " + why + "."
+		}
 	}
 	e.Lines = []string{
 		"check: " + stop.Name + " (" + stop.Command + ")",

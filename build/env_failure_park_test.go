@@ -22,13 +22,18 @@ func TestRepeatedHostTimeoutStopsTheNativeBuildAfterTheSecondPass(t *testing.T) 
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
 	out := a.out.String()
-	contains(t, "stop", out, "environment/host_or_base_failure: check go-test failed the same way in verification passes 1 and 2: panic: test timed out after 10m0s; this failure is in the host or the base")
+	contains(t, "stop", out, "environment/host_or_base_failure: check go-test failed the same way in verification passes 1 and 2: panic: test timed out after 10m0s; no further builder round was requested; edits are left in place")
+	if strings.Contains(out, "host or the base") || strings.Contains(out, "failed test") {
+		t.Fatalf("got unsupported timeout attribution or test failure: %s", out)
+	}
 	contains(t, "check line", out, "  check: go-test ("+timeoutScript)
 	contains(t, "failure line", out, "  failure: panic: test timed out after 10m0s\n")
 	contains(t, "evidence line", out, "  evidence: go-test output of verification passes 1 and 2 in ")
 	contains(t, "tree line", out, "  candidate tree: ")
 	eq(t, "requests", len(f.requests()), 2)
 	id := e.onlyRun()
+	contains(t, "resume guidance", out, "kogen intent resume "+id)
+	contains(t, "fresh build guidance", out, "or start a fresh Build")
 	res := e.result(id)
 	eq(t, "outcome", res["outcome"], any("host_or_base_failure"))
 	eq(t, "passes", res["passes"], any(float64(2)))
@@ -38,6 +43,20 @@ func TestRepeatedHostTimeoutStopsTheNativeBuildAfterTheSecondPass(t *testing.T) 
 	eq(t, "event", evs[0]["passes"], any([]any{float64(1), float64(2)}))
 	eq(t, "head", e.head(), start)
 	eq(t, "candidate", e.read("app.txt"), "slow-2\n")
+}
+
+func TestRepeatedTimeoutReportsFailedSubtestInStop(t *testing.T) {
+	t.Parallel()
+	script := "if grep -q '^slow' app.txt; then printf '    --- FAIL: TestSession/sub (0.01s)\\npanic: test timed out after 10m0s\\n'; exit 1; fi"
+	e := newEnv(t, func(c *project.Config) { c.Checks = []project.Check{{Name: "go-test", Run: script}} })
+	for _, w := range []string{"slow-1", "slow-2"} {
+		e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": w + "\n"}))
+	}
+	a := e.build()
+	if a.exit != 3 {
+		t.Fatalf("got exit %d, want 3: %s", a.exit, a.shown())
+	}
+	contains(t, "stop detail", a.out.String(), "panic: test timed out after 10m0s; failed test TestSession/sub; no further builder round")
 }
 
 func TestHostTimeoutsThatAreNotConsecutiveDoNotStopTheBuild(t *testing.T) {
