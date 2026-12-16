@@ -158,18 +158,6 @@ func pinned232() string { return strings.Repeat("0123456789abcdef-line\n", 60_24
 // fraction of the cost (every tool call and request rescans every part's custody).
 func pinned113() string { return strings.Repeat("0123456789abcdef-line\n", 29_280) }
 
-func reviewRetryToolOutputs(req map[string]any) []string {
-	var out []string
-	for _, raw := range requestInput(req) {
-		if item, _ := raw.(map[string]any); item["type"] == "function_call_output" {
-			if s, ok := item["output"].(string); ok {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
-}
-
 // allDelivered reports whether every pinned part of the review has reached the model by the
 // time the response to req completes: in the request's own window (complete reads, native
 // prefill) or in the delivery facts of its working-window reset.
