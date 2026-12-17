@@ -23,14 +23,16 @@ type protectedTransition struct {
 }
 
 type protectedReplacement struct {
-	Path  string `json:"path"`
-	After []byte `json:"after"`
+	Path   string `json:"path"`
+	Before []byte `json:"before"`
+	After  []byte `json:"after"`
 }
 
 type protectedAuthority struct {
 	root         string
 	approval     project.Approval
 	replacements map[string][]byte
+	originals    map[string][]byte
 }
 
 func protectedRefusal(reason error) error {
@@ -207,9 +209,10 @@ func (b *Attempt) loadProtectedAuthority(a *project.Approval) error {
 	if err := json.Unmarshal(sidecar, &rows); err != nil {
 		return err
 	}
-	auth := &protectedAuthority{root: root, approval: *a, replacements: map[string][]byte{}}
+	auth := &protectedAuthority{root: root, approval: *a, replacements: map[string][]byte{}, originals: map[string][]byte{}}
 	for _, row := range rows {
 		auth.replacements[row.Path] = row.After
+		auth.originals[row.Path] = row.Before
 	}
 	// ResolveApproval uses an absolute path. Relocate only the pointer to the
 	// byte-identical captured receipt, keeping the approved digests unchanged.

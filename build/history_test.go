@@ -1,6 +1,7 @@
 package build
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +133,65 @@ func TestHistoryAdditionsPassTheEarlyCheck(t *testing.T) {
 	}
 	if e.head() == start {
 		t.Fatal("no commit was made")
+	}
+}
+
+func TestExactHistoryReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after, command string
+		land                         bool
+	}{
+		{"exact", "Feature: other\n", "Feature: edited\n", "", true},
+		{"start byte drift", "Feature: different\n", "Feature: edited\n", "", false},
+		{"candidate byte drift", "Feature: other\n", "Feature: different\n", "", false},
+		{"changed mode", "Feature: other\n", "Feature: edited\n", "chmod +x .kogen/intents/other/acceptance.feature", false},
+		{"symlink", "Feature: other\n", "Feature: edited\n", "rm .kogen/intents/other/acceptance.feature; ln -s ../../../../app.txt .kogen/intents/other/acceptance.feature", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := historyCandidateEnv(t)
+			p := ".kogen/intents/other/acceptance.feature"
+			cfg, err := project.LoadConfig(e.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Protect = []string{p}
+			e.writeConfig(cfg)
+			e.run("git", "commit", "-qam", "protect history")
+			proposal, err := json.Marshal([]map[string]any{{"path": p, "before": []byte(tc.before), "after": []byte("Feature: edited\n")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.write(project.IntentDir(testSlug)+"/protected-changes.json", string(proposal))
+			e.approve()
+			a, err := project.ReadApproval(e.root, testSlug)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.ProtectedDiffSHA256 = sha(proposal)
+			if err := project.WriteApproval(e.root, *a); err != nil {
+				t.Fatal(err)
+			}
+			start := e.head()
+			f := e.prov
+			if tc.command == "" {
+				f.then(f.calls("write_file", map[string]any{"path": p, "content": tc.after}), submit(f, "approve"))
+			} else {
+				f.then(f.calls("write_file", map[string]any{"path": p, "content": tc.after}, "shell", map[string]any{"command": tc.command}), submit(f, "approve"))
+			}
+			var out Outcome
+			r := e.reviewed(func(in *Input) { in.Outcome = &out })
+			if !tc.land {
+				if r.exit != 1 || e.head() != start || len(f.reviewRequests()) != 0 {
+					t.Fatalf("drift was not refused before review: exit %d %s", r.exit, r.shown())
+				}
+				return
+			}
+			if r.exit != 0 || e.head() == start || len(f.reviewRequests()) == 0 || len(out.Checks) == 0 {
+				t.Fatalf("replacement did not land after verification and review: exit %d %s", r.exit, r.shown())
+			}
+			eq(t, "verified tree", e.gitOut("rev-parse", "HEAD^{tree}"), out.Tree)
+			eq(t, "replacement", e.run("git", "show", "HEAD:"+p), "Feature: edited\n")
+			eq(t, "retained steps", e.run("git", "show", "HEAD:features/steps/other__steps.js"), "// other steps\n")
+		})
 	}
 }
