@@ -3,6 +3,8 @@ package build
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +41,14 @@ type checkComparison struct {
 	Command string     `json:"command"`
 	Before  checkState `json:"before"`
 	After   checkState `json:"after"`
+	// FailedBeforeAnyEdit is set only for a check that failed on the untouched tree.
+	FailedBeforeAnyEdit bool `json:"failed_before_any_edit,omitempty"`
+}
+
+// PreFailingCheck identifies a configured check that already failed on the untouched tree.
+type PreFailingCheck struct {
+	Name                string `json:"name"`
+	FailedBeforeAnyEdit bool   `json:"failed_before_any_edit"`
 }
 
 func stateOf(r verify.CommandResult) checkState {
@@ -179,7 +189,7 @@ func (b *Attempt) recordBaseline(ctx context.Context) error {
 	b.s.Puts(fmt.Sprintf("baseline: %d of %d configured check(s) fail before the Build changes anything; recorded as evidence, "+
 		"not as a waiver: every configured check must pass before this Build lands", len(failing), len(b.CheckBaseline)))
 	for _, r := range failing {
-		b.s.Puts(fmt.Sprintf("  check %s (%s) failed (status=%d)", r.Name, r.Command, r.Status))
+		b.s.Puts(fmt.Sprintf("  check %s (%s) failed before any edit (status=%d)", r.Name, r.Command, r.Status))
 		for _, line := range strings.Split(verify.Diagnostic(r.Output), "\n") {
 			b.s.Puts("    " + line)
 		}
@@ -193,6 +203,18 @@ func (b *Attempt) baselineFailures() []verify.CommandResult {
 		if r.Status != 0 {
 			out = append(out, r)
 		}
+	}
+	return out
+}
+
+func (b *Attempt) preFailingChecks() []PreFailingCheck {
+	failing := b.baselineFailures()
+	if len(failing) == 0 {
+		return nil
+	}
+	out := make([]PreFailingCheck, 0, len(failing))
+	for _, r := range failing {
+		out = append(out, PreFailingCheck{Name: r.Name, FailedBeforeAnyEdit: true})
 	}
 	return out
 }
@@ -211,6 +233,7 @@ func (b *Attempt) comparison() []checkComparison {
 		row := checkComparison{Name: c.Name, Command: c.Run, Before: checkState{State: checkNotRun}, After: checkState{State: checkNotRun}}
 		if i < len(b.CheckBaseline) && b.CheckBaseline[i].Name == c.Name {
 			row.Before = stateOf(b.CheckBaseline[i])
+			row.FailedBeforeAnyEdit = row.Before.State == checkFailed
 		}
 		if r, ok := passCheck(b.LastPass, c.Name); ok {
 			row.After = stateOf(r)
@@ -305,6 +328,11 @@ func (b *Attempt) baselineText() string {
 			}
 		}
 	}
+	if names := b.outOfScopePreFailing(); len(names) > 0 {
+		lines = append(lines, "", "Out of the approved Intent's scope and already failing before any edit: "+strings.Join(names, ", ")+
+			". Do not repair these checks and do not edit unrelated files for them; every other check must still pass, "+
+			"and these checks still run. They are not attributed to your candidate.")
+	}
 	return strings.Join(lines, "\n") + "\n\n"
 }
 
@@ -350,4 +378,105 @@ func validBaseline(s *State) bool {
 		}
 	}
 	return true
+}
+
+// outOfScopePreFailing is the names of the checks that failed on the untouched tree and that
+// the approved Intent neither names nor ties to its scope through the files its command
+// or failure reports. The builder is not asked to repair them.
+func (b *Attempt) outOfScopePreFailing() []string {
+	var names []string
+	for _, r := range b.baselineFailures() {
+		if !b.intentNames(r.Name) && !b.intentNamesFileOf(r.Command+"\n"+r.Output) {
+			names = append(names, r.Name)
+		}
+	}
+	return names
+}
+
+func (b *Attempt) intentNames(word string) bool {
+	if b.IntentText == "" || word == "" {
+		return false
+	}
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_-])`).MatchString(b.IntentText)
+}
+
+var failingFilePattern = regexp.MustCompile(`[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+`)
+
+// intentNamesFileOf reports whether the Intent names a file path that the check's command or
+// failure output mentions.
+func (b *Attempt) intentNamesFileOf(output string) bool {
+	for _, f := range failingFilePattern.FindAllString(output, -1) {
+		if b.intentNames(strings.TrimPrefix(f, "./")) {
+			return true
+		}
+	}
+	return false
+}
+
+// preFailingLast makes every out-of-scope pre-failing check run after all other checks, so that
+// verification, which stops at the first red, still runs every other check. Nil without such a check.
+func (b *Attempt) preFailingLast() map[string][]string {
+	oos := b.outOfScopePreFailing()
+	if len(oos) == 0 {
+		return nil
+	}
+	deps := map[string][]string{}
+	for _, name := range oos {
+		for _, c := range b.Config.Checks {
+			if !slices.Contains(oos, c.Name) {
+				deps[name] = append(deps[name], c.Name)
+			}
+		}
+	}
+	return deps
+}
+
+// deferPreFailing removes from the pass the checks that failed before any edit and are out of
+// the Intent's scope, so that they are neither feedback nor a repair round. It returns the
+// reduced pass and the names of those checks still failing in the original.
+func (b *Attempt) deferPreFailing(pass verify.Pass) (verify.Pass, []string) {
+	oos := b.outOfScopePreFailing()
+	if len(oos) == 0 {
+		return pass, nil
+	}
+	var deferred []string
+	checks := make([]verify.CommandResult, 0, len(pass.Checks))
+	for _, c := range pass.Checks {
+		if c.Status != 0 && slices.Contains(oos, c.Name) {
+			deferred = append(deferred, c.Name)
+			continue
+		}
+		checks = append(checks, c)
+	}
+	pass.NotRun = slices.DeleteFunc(slices.Clone(pass.NotRun), func(n string) bool { return slices.Contains(oos, n) })
+	if len(deferred) == 0 {
+		return pass, nil
+	}
+	pass.Checks = checks
+	pass.Failing = slices.DeleteFunc(slices.Clone(pass.Failing), func(n string) bool { return slices.Contains(deferred, n) })
+	if len(pass.Failing) == 0 && len(pass.NotRun) == 0 {
+		pass.Green = true
+	}
+	return pass, deferred
+}
+
+// unmet is the goal's unmet list of the pass without out-of-scope pre-failing checks.
+func (b *Attempt) unmet(pass verify.Pass) []string {
+	reduced, _ := b.deferPreFailing(pass)
+	return goalFailures(reduced)
+}
+
+// preFailingStop ends the Build with its own non-candidate outcome when nothing but an
+// out-of-scope pre-failing check still fails. The candidate's edits and checkpoint stay.
+func (b *Attempt) preFailingStop(pass verify.Pass) error {
+	reduced, deferred := b.deferPreFailing(pass)
+	if len(deferred) == 0 || len(goalFailures(reduced)) > 0 {
+		return nil
+	}
+	b.Run.Event(map[string]any{"event": "repo_pre_failing", "checks": deferred, "pass": pass.N})
+	names := strings.Join(deferred, ", ")
+	e := sys.Fail("environment", "repo_pre_failing", "the repo's own check "+names+" was failing before the Build and is not attributed to the candidate; "+
+		"the acceptance scenarios and every other check pass; edits are left in place and `kogen intent resume "+b.Run.ID+"` continues from the checkpoint", 1)
+	e.Lines = []string{"check " + names + " failed before any edit and is outside the approved Intent's scope; no repair round was requested for it"}
+	return e
 }

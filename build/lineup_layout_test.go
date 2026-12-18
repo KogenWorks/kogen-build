@@ -98,6 +98,8 @@ func localLineupEnv(t *testing.T, mutate ...func(*project.Config)) (*env, string
 func TestLocalLineupChangedAfterCheckpointRefusedOnResume(t *testing.T) {
 	t.Parallel()
 	e, _ := localLineupEnv(t, redUntilOK)
+	e.scopeIntent("ok")
+	e.approve()
 	f := e.prov
 	start := e.head()
 	opened := make(chan struct{})

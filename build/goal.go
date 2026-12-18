@@ -58,12 +58,17 @@ func (b *Attempt) goalList(pass verify.Pass) ([]string, error) {
 	if err := b.hostOrBaseStop(pass); err != nil {
 		return nil, err
 	}
-	list := goalFailures(pass)
+	list := b.unmet(pass)
 	b.greenGoal = nil
 	if len(list) == 0 {
 		b.greenGoal = &pass
 	}
 	b.Run.Event(map[string]any{"event": "goal_pass", "pass": pass.N, "tree": pass.Tree, "unmet": core.NonNil(list)})
+	if len(list) == 0 {
+		if err := b.preFailingStop(pass); err != nil {
+			return nil, err
+		}
+	}
 	return list, nil
 }
 

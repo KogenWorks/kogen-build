@@ -18,6 +18,8 @@ func TestNativeBuilderRepeatedCallsContinue(t *testing.T) {
 		t.Fatalf("default role JSON %s", raw)
 	}
 	e := newEnv(t, func(c *project.Config) { c.Checks = []project.Check{{Name: "done", Run: "test -f done.txt"}} })
+	e.scopeIntent("done")
+	e.approve()
 	script := []handler{}
 	for i := 0; i < 4; i++ {
 		script = append(script, e.prov.calls("read_file", map[string]any{"path": "a"}))

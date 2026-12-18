@@ -18,6 +18,12 @@ var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func reuseEnv(t *testing.T, checks ...project.Check) (*env, string) {
 	t.Helper()
 	e := newEnv(t, func(c *project.Config) { c.Checks = checks })
+	var names []string
+	for _, c := range checks {
+		names = append(names, c.Name)
+	}
+	e.scopeIntent(names...)
+	e.approve()
 	log := filepath.Join(physical(t, t.TempDir()), "executions.log")
 	e.extraEnv = []string{"KBO_LOG=" + log, "KBO_OPEN=" + filepath.Join(filepath.Dir(log), "gate-open")}
 	return e, log

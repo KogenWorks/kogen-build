@@ -474,6 +474,7 @@ func TestClaudeLineupReviewRefusesResume(t *testing.T) {
 	t.Run("native builder checkpoint", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, redUntilOK)
+		e.scopeIntent("ok")
 		e.setRole("review", "  review:\n    executor: claude-code\n    model: claude-opus-5-5\n    effort: xhigh\n")
 		e.run("git", "commit", "-qm", "claude-code review")
 		e.approve()

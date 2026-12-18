@@ -61,7 +61,7 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 	if b.repo.Head() != "" && b.repo.Head() != b.Start {
 		return s.Verify(ctx, false)
 	}
-	if pass.Green && len(goalFailures(pass)) > 0 {
+	if pass.Green && len(b.unmet(pass)) > 0 {
 		pass.Green = false
 		b.LastPass = &pass
 	}
@@ -70,17 +70,21 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 			return verify.Pass{}, false, "", err
 		}
 	}
+	if err := b.preFailingStop(pass); err != nil {
+		return verify.Pass{}, false, "", err
+	}
+	reduced, _ := b.deferPreFailing(pass)
 	if b.ext != nil {
-		if err := b.externalStalled("", pass); err != nil {
+		if err := b.externalStalled("", reduced); err != nil {
 			return verify.Pass{}, false, "", err
 		}
 	}
-	if err := b.repeatedFailure("", pass); err != nil {
+	if err := b.repeatedFailure("", reduced); err != nil {
 		return verify.Pass{}, false, "", err
 	}
-	b.remember("", pass)
+	b.remember("", reduced)
 	editedNotice := b.unmovedNotice("", pass)
-	if len(goalFailures(pass)) > 0 {
+	if len(b.unmet(pass)) > 0 {
 		if b.activeRebase {
 			return pass, false, "", sys.Fail("verification", "moved_base_red", "the rebased candidate failed fresh verification and stays uncommitted:\n"+b.PassFeedback(pass, "finish"), 1)
 		}

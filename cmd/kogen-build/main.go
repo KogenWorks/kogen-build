@@ -24,13 +24,14 @@ type problem struct {
 	Message  string `json:"message"`
 }
 type result struct {
-	ExitCode       int                     `json:"exit_code"`
-	Branch         string                  `json:"branch"`
-	Tree           string                  `json:"tree"`
-	Checks         []verify.CommandResult  `json:"checks"`
-	Continuation   *build.ContinuationPlan `json:"continuation,omitempty"`
-	Reconstruction *build.Reconstruction   `json:"reconstruction,omitempty"`
-	Error          *problem                `json:"error"`
+	ExitCode         int                     `json:"exit_code"`
+	Branch           string                  `json:"branch"`
+	Tree             string                  `json:"tree"`
+	Checks           []verify.CommandResult  `json:"checks"`
+	PreFailingChecks []build.PreFailingCheck `json:"pre_failing_checks,omitempty"`
+	Continuation     *build.ContinuationPlan `json:"continuation,omitempty"`
+	Reconstruction   *build.Reconstruction   `json:"reconstruction,omitempty"`
+	Error            *problem                `json:"error"`
 }
 
 func main() {
@@ -191,6 +192,9 @@ func run() int {
 	}
 	if out.Checks != nil {
 		r.Checks = out.Checks
+	}
+	if len(out.PreFailingChecks) > 0 {
+		r.PreFailingChecks = out.PreFailingChecks
 	}
 	if out.Error != nil {
 		r.Error = &problem{out.Error.Class, out.Error.Reason, out.Error.Detail}

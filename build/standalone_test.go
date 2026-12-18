@@ -56,6 +56,13 @@ func TestStandaloneBuildEvidence(t *testing.T) {
 			if err := json.Unmarshal(stdout, &result); err != nil {
 				t.Fatalf("json: %v %s stderr %s", err, stdout, cmd.Stderr)
 			}
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal(stdout, &raw); err != nil {
+				t.Fatalf("raw json: %v %s", err, stdout)
+			}
+			if _, exists := raw["pre_failing_checks"]; exists {
+				t.Fatalf("all-green standalone JSON unexpectedly includes pre_failing_checks: %s", stdout)
+			}
 			dirs, err := os.ReadDir(filepath.Join(e.root, ".kogen/local/runs"))
 			if err != nil {
 				t.Fatal(err)
@@ -163,5 +170,47 @@ func TestStandaloneResumeRefusesUnrecordedBuild(t *testing.T) {
 	status.Env = gitEnv
 	if out, err := status.CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("checkout changed: %v %q", err, out)
+	}
+}
+
+func TestStandalonePreFailingChecks(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "kogen-build")
+	if b, err := exec.Command("go", "build", "-o", bin, "../cmd/kogen-build").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, b)
+	}
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "broken", Run: `grep -qx fixed broken.txt || { echo BROKEN-CHECK; exit 3; }`},
+			{Name: "passing", Run: `echo PASSING-OK`},
+		}
+	})
+	e.committing(map[string]string{"broken.txt": "bad\n"})
+	e.credentials()
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "requested edit\n"}))
+	cmd := exec.Command(bin, "build", "--project", e.root, "--slug", testSlug)
+	cmd.Env = isolatedEnv("HOME="+e.home, "KOGEN_PROVIDER_URL="+e.prov.srv.URL, "KOGEN_AUTH_URL="+e.prov.srv.URL)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.Output()
+	if err == nil {
+		t.Fatalf("expected non-zero exit when out-of-scope pre-failing check stays red; stdout %s stderr %s", stdout, stderr.String())
+	}
+	var res struct {
+		Exit             int               `json:"exit_code"`
+		PreFailingChecks []PreFailingCheck `json:"pre_failing_checks"`
+		Error            *struct {
+			Category string `json:"category"`
+			Kind     string `json:"kind"`
+			Message  string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(stdout, &res); err != nil {
+		t.Fatalf("json: %v %s stderr %s", err, stdout, stderr.String())
+	}
+	eq(t, "exit_code", res.Exit, 1)
+	eq(t, "pre_failing_checks", res.PreFailingChecks, []PreFailingCheck{{Name: "broken", FailedBeforeAnyEdit: true}})
+	if res.Error == nil || res.Error.Category != "environment" || res.Error.Kind != "repo_pre_failing" {
+		t.Fatalf("error = %+v, want environment/repo_pre_failing", res.Error)
 	}
 }

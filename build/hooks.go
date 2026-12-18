@@ -17,9 +17,10 @@ import (
 // Deps are what a Build needs from outside: the provider client, Kogen's own tools and the
 // hook a later change fills in (the independent review of a green pass).
 type Outcome struct {
-	Tree   string
-	Checks []verify.CommandResult
-	Error  *sys.Error
+	Tree             string
+	Checks           []verify.CommandResult
+	PreFailingChecks []PreFailingCheck
+	Error            *sys.Error
 }
 
 type Deps struct {

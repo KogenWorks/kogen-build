@@ -135,6 +135,7 @@ func recordOutcome(out *Outcome, b *Attempt, err error) {
 		return
 	}
 	out.Checks = []verify.CommandResult{}
+	out.PreFailingChecks = nil
 	out.Error = nil
 	errors.As(err, &out.Error)
 	if b != nil && out.Error != nil {
@@ -146,6 +147,7 @@ func recordOutcome(out *Outcome, b *Attempt, err error) {
 	if b.LastPass != nil {
 		out.Checks = append(out.Checks, b.LastPass.Checks...)
 	}
+	out.PreFailingChecks = b.preFailingChecks()
 	out.Tree, _ = snapshotTree(b.repo, b.Start, b.Excluded)
 }
 
@@ -889,6 +891,7 @@ func (b *Attempt) verifyInput(n int) verify.Input {
 	return verify.Input{
 		Root: b.Root, Repo: b.repo, Config: b.Config, Intent: b.intent, Start: b.Start, Excluded: b.Excluded,
 		N: n, RunDir: b.Run.Dir, Tools: b.deps.Tools, Log: b.Run, Intact: b.BaselineIntact,
+		Dependencies: b.preFailingLast(),
 	}
 }
 
@@ -899,6 +902,7 @@ func (b *Attempt) PassFeedback(pass verify.Pass, completion string) string {
 	if cfg := b.verificationConfig(); cfg.Acceptance != nil {
 		acceptance = cfg.Acceptance.Run
 	}
+	pass, _ = b.deferPreFailing(pass)
 	return pass.Feedback(acceptance, completion)
 }
 

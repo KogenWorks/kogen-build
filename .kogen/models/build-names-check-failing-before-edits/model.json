@@ -1,0 +1,13 @@
+{
+  "None": false,
+  "Path": ".kogen/models/build-names-check-failing-before-edits/model.qnt",
+  "Invariants": [
+    "NoRepairForOutOfScopePreFailing",
+    "DistinctOutcomePreservesEdits",
+    "RegressionIsCandidateFailure",
+    "InScopePreFailingCanLand"
+  ],
+  "Seed": "1",
+  "Samples": "200",
+  "Steps": "20"
+}

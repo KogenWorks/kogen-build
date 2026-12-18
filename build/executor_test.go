@@ -662,6 +662,8 @@ func TestExternalBlockerFromADeclaringExecutorGoesThroughTheNativePath(t *testin
 	t.Run("valid claim stops as native", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, failingCheck(project.ConfigPath))
+		e.scopeIntent("contradiction")
+		e.approve()
 		e.useExecutor("")
 		f := declare(newFakeExecutor(t, func(n int, ctx context.Context, root string, in executor.Input) (executor.RoundResult, error) {
 			if n == 1 {

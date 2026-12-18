@@ -29,6 +29,8 @@ func TestCorrectionRunsChecksAgainForUnchangedTree(t *testing.T) {
 	e := newEnv(t, func(c *project.Config) {
 		c.Checks = []project.Check{{Name: "green", Run: "echo check >> " + shellQuote(filepath.Join(logs, "checks"))}, {Name: "red", Run: "test -f " + shellQuote(filepath.Join(logs, "ready"))}}
 	})
+	e.scopeIntent("red")
+	e.approve()
 	f := e.prov
 	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "green\n"}))
 	f.then(sayings(8)...)

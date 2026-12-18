@@ -23,6 +23,31 @@ func (e *env) committing(files map[string]string) {
 	e.approve()
 }
 
+// scopeIntent makes the approved Intent name the checks, so that their failures are in its scope.
+func (e *env) scopeIntent(names ...string) {
+	e.t.Helper()
+	e.write(project.IntentMDPath(testSlug), `# Repair the failing checks
+
+Slug: fixture
+Model: not applicable — no model for this fixture
+
+Acceptance:
+- .kogen/intents/fixture/acceptance.feature
+- `+stepsFile+`
+
+Repair the failing checks: `+strings.Join(names, ", ")+`.
+
+## Tests
+- the named checks pass: acceptance scenario (existing)
+
+## Source comparison
+- addressed: repair the named checks; source request; contract Tests and acceptance.feature.
+
+## Feasibility
+- none
+`)
+}
+
 // checkRows are the rows of result.json's retained before/after comparison.
 func checkRows(t *testing.T, result map[string]any) []map[string]any {
 	t.Helper()
@@ -75,6 +100,7 @@ func TestFailingCheckBuildRepair(t *testing.T) {
 	e := newEnv(t, func(c *project.Config) {
 		c.Checks = []project.Check{{Name: "count", Run: `echo "count is [$(cat count.txt)]"; test "$(cat count.txt)" = 0`}}
 	})
+	e.scopeIntent("count")
 	e.committing(map[string]string{"count.txt": "       0\n"})
 	f := e.prov
 	f.then(f.calls("shell", map[string]any{"command": "sed 's/^ *//' count.txt > count.trim && mv count.trim count.txt"}))
@@ -132,6 +158,7 @@ func TestFailingCheckBuildEvidence(t *testing.T) {
 			{Name: "third", Run: `echo THIRD-MARKER`},
 		}
 	})
+	e.scopeIntent("first", "second")
 	e.committing(map[string]string{"flags.txt": "first=bad\nsecond=bad\n"})
 	f := e.prov
 	// The first round edits something else; the provider then refuses, which stops the Build
@@ -170,8 +197,8 @@ func TestFailingCheckBuildEvidence(t *testing.T) {
 	// The user saw them, and the stopped Build compares them with what was not run.
 	out := a.out.String()
 	contains(t, "stdout", out, "baseline: 2 of 3 configured check(s) fail")
-	contains(t, "stdout", out, "  check first (grep -qx first=ok flags.txt || { echo FIRST-MARKER; exit 3; }) failed (status=3)\n    FIRST-MARKER\n")
-	contains(t, "stdout", out, "  check second (grep -qx second=ok flags.txt || { echo SECOND-MARKER; exit 5; }) failed (status=5)\n    SECOND-MARKER\n")
+	contains(t, "stdout", out, "  check first (grep -qx first=ok flags.txt || { echo FIRST-MARKER; exit 3; }) failed before any edit (status=3)\n    FIRST-MARKER\n")
+	contains(t, "stdout", out, "  check second (grep -qx second=ok flags.txt || { echo SECOND-MARKER; exit 5; }) failed before any edit (status=5)\n    SECOND-MARKER\n")
 	contains(t, "stdout", out, "checks, before the Build → after (verification pass 1):\n"+
 		"    1. first: failed (status=3) → failed (status=3)\n")
 	contains(t, "stdout", out, "    2. second: failed (status=5) → not run\n")
@@ -188,6 +215,11 @@ func TestFailingCheckBuildEvidence(t *testing.T) {
 	expectSide(t, rows[1], "after", "not run", -1, "")
 	expectSide(t, rows[2], "before", "passed", 0, "THIRD-MARKER")
 	expectSide(t, rows[2], "after", "not run", -1, "")
+	eq(t, "marker", rows[0]["failed_before_any_edit"], any(true))
+	eq(t, "second marker", rows[1]["failed_before_any_edit"], any(true))
+	if _, has := rows[2]["failed_before_any_edit"]; has {
+		t.Fatalf("passing check row unexpectedly carries failed_before_any_edit: %v", rows[2])
+	}
 	_, state := e.checkpoint(id)
 	saved := state["check_baseline"].([]any)
 	eq(t, "saved baseline", len(saved), 3)
@@ -265,31 +297,41 @@ func TestFailingCheckBuildUnrelated(t *testing.T) {
 	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "requested edit\n"}))
 	f.then(sayings(5)...)
 	start := e.head()
-	a := e.reviewed()
+	var outcome Outcome
+	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
 	if a.exit != 1 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
 	id := e.onlyRun()
 	out := a.out.String()
 
-	// The requested edit was done, the unrelated failure stayed red: red feedback to the
-	// builder, no review, no commit, nothing reported green.
-	contains(t, "feedback", requestText(f.requests()[1]), "UNRELATED-FAILURE")
+	// The requested edit was done and the unrelated check was failing before any edit: no repair
+	// round, no review, no commit, and a distinct non-candidate outcome that keeps the edit.
+	eq(t, "builder requests", len(f.requests()), 1)
+	eq(t, "repairs", e.result(id)["repairs"], any(float64(0)))
 	eq(t, "reviews", len(f.reviewRequests()), 0)
 	eq(t, "head", e.head(), start)
 	eq(t, "candidate", e.read("app.txt"), "requested edit\n")
-	contains(t, "stdout", out, "candidate/no_progress")
+	contains(t, "stdout", out, "  check unrelated (grep -qx ok flags.txt || { echo UNRELATED-FAILURE; exit 6; }) failed before any edit (status=6)\n")
+	contains(t, "stdout", out, "environment/repo_pre_failing")
+	contains(t, "stdout", out, "was failing before the Build and is not attributed to the candidate")
 	contains(t, "stdout", out, "  still failing: unrelated\n")
 	contains(t, "stdout", out, "    1. unrelated: failed (status=6) → failed (status=6)\n")
+	lacks(t, "stdout", out, "candidate/no_progress")
 	lacks(t, "stdout", out, "landed")
-	lacks(t, "stderr", a.errs.String(), "all checks passed")
 	res := e.result(id)
-	eq(t, "outcome", res["outcome"], any("no_progress"))
+	eq(t, "outcome", res["outcome"], any("repo_pre_failing"))
 	rows := checkRows(t, res)
 	expectSide(t, rows[0], "before", "failed", 6, "UNRELATED-FAILURE")
 	expectSide(t, rows[0], "after", "failed", 6, "UNRELATED-FAILURE")
-	for _, p := range eventsNamed(e.events(id), "pass") {
-		eq(t, "green", p["green"], any(false))
+	eq(t, "marker", rows[0]["failed_before_any_edit"], any(true))
+	eq(t, "outcome pre_failing_checks", outcome.PreFailingChecks, []PreFailingCheck{{Name: "unrelated", FailedBeforeAnyEdit: true}})
+	if outcome.Error == nil || outcome.Error.Class != "environment" || outcome.Error.Reason != "repo_pre_failing" {
+		t.Fatalf("outcome error = %+v, want environment/repo_pre_failing", outcome.Error)
+	}
+	doc, _ := e.checkpoint(id)
+	if doc == nil {
+		t.Fatalf("checkpoint missing for a later resume")
 	}
 }
 
@@ -321,12 +363,13 @@ func TestFailingCheckBuildRegression(t *testing.T) {
 	eq(t, "reviews", len(f.reviewRequests()), 0)
 	eq(t, "head", e.head(), start)
 	contains(t, "stdout", out, "  still failing: guard\n")
-	contains(t, "stdout", out, "    1. old: failed (status=4) → passed\n")
+	contains(t, "stdout", out, "    1. old: failed (status=4) → not run\n")
 	contains(t, "stdout", out, "    2. guard: passed → failed (status=9)\n")
+	lacks(t, "feedback", feedback, "check not run: old")
 	lacks(t, "stdout", out, "landed")
 	rows := checkRows(t, e.result(id))
 	expectSide(t, rows[0], "before", "failed", 4, "OLD-BASELINE-FAILURE")
-	expectSide(t, rows[0], "after", "passed", 0, "")
+	expectSide(t, rows[0], "after", "not run", -1, "")
 	expectSide(t, rows[1], "before", "passed", 0, "")
 	expectSide(t, rows[1], "after", "failed", 9, "GUARD-REGRESSION")
 	for _, p := range eventsNamed(e.events(id), "pass") {

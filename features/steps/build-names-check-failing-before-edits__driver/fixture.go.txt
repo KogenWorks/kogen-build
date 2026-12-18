@@ -1,0 +1,351 @@
+package build
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+)
+
+func TestPreFailingCheckAcceptance(t *testing.T) {
+	mode := os.Getenv("PREFAIL_MODE")
+	if mode == "" {
+		t.Fatal("PREFAIL_MODE is empty")
+	}
+
+	switch mode {
+	case "start_notice", "result_marker", "distinct_outcome", "no_repair_rounds":
+		runOutOfScopePreFailing(t, mode)
+	case "regression":
+		runRegressionCase(t)
+	case "all_green":
+		runAllGreenCase(t)
+	case "in_scope_fix":
+		runInScopeFixCase(t)
+	default:
+		t.Fatalf("unknown PREFAIL_MODE %q", mode)
+	}
+}
+
+var standardResultKeys = map[string]bool{
+	"slug": true, "build": true, "outcome": true, "start_head": true,
+	"passes": true, "not_run": true, "reviews": true, "repairs": true,
+	"usage": true, "model_active_ms": true, "unknown_requests": true,
+	"attempt_usage": true, "resumed_from": true, "root_build": true,
+	"executor": true, "review_executor": true, "stage_progress": true,
+	"studio_rules": true, "check_comparison": true, "edited": true,
+	"still_failing": true, "terminal_stop": true, "blocker": true,
+	"provider_failure": true, "stopped_during": true, "baseline_check": true,
+	"commit": true,
+}
+
+var standardCheckRowKeys = map[string]bool{
+	"name": true, "command": true, "before": true, "after": true,
+}
+
+func truthyField(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		return strings.TrimSpace(x) != ""
+	case float64:
+		return x != 0
+	case map[string]any:
+		return len(x) > 0
+	case []any:
+		return len(x) > 0
+	default:
+		return false
+	}
+}
+
+func hasPreFailingField(res map[string]any, checkName string) bool {
+	if cmp, ok := res["check_comparison"].(map[string]any); ok {
+		if rows, ok := cmp["checks"].([]any); ok {
+			for _, raw := range rows {
+				row, ok := raw.(map[string]any)
+				if !ok || row["name"] != checkName {
+					continue
+				}
+				for k, v := range row {
+					if !standardCheckRowKeys[k] && truthyField(v) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	for k, v := range res {
+		if standardResultKeys[k] {
+			continue
+		}
+		switch x := v.(type) {
+		case []any:
+			for _, item := range x {
+				switch entry := item.(type) {
+				case map[string]any:
+					if entry["name"] == checkName {
+						for ek, ev := range entry {
+							if ek != "name" && truthyField(ev) {
+								return true
+							}
+						}
+					}
+				}
+			}
+		case map[string]any:
+			if entry, ok := x[checkName]; ok && truthyField(entry) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasAnyTopLevelPreFailingKey(res map[string]any) bool {
+	for k := range res {
+		if !standardResultKeys[k] {
+			return true
+		}
+	}
+	return false
+}
+
+func runOutOfScopePreFailing(t *testing.T, mode string) {
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "broken", Run: `grep -qx fixed broken.txt || { echo BROKEN-CHECK; exit 3; }`},
+			{Name: "passing", Run: `echo PASSING-OK`},
+		}
+	})
+	e.committing(map[string]string{"broken.txt": "bad\n"})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "requested edit\n"}))
+	f.then(sayings(5)...)
+	start := e.head()
+	var outcome Outcome
+	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
+	id := e.onlyRun()
+	res := e.result(id)
+	out := a.out.String()
+
+	switch mode {
+	case "start_notice":
+		idx := strings.Index(out, "building ")
+		if idx < 0 {
+			t.Fatalf("build output missing 'building ' marker:\n%s", out)
+		}
+		prefix := out[:idx]
+		lower := strings.ToLower(prefix)
+		if !strings.Contains(prefix, "broken") {
+			t.Fatalf("start notice does not name pre-failing check 'broken':\n%s", prefix)
+		}
+		if !strings.Contains(lower, "before any edit") || !strings.Contains(lower, "fail") {
+			t.Fatalf("start notice does not state check failed before any edit:\n%s", prefix)
+		}
+		if strings.Contains(prefix, "passing") {
+			t.Fatalf("start notice should not name passing check 'passing':\n%s", prefix)
+		}
+	case "result_marker":
+		if !hasPreFailingField(res, "broken") {
+			raw, _ := json.MarshalIndent(res, "", "  ")
+			t.Fatalf("result.json does not mark pre-failing check 'broken' with a pre-failing field:\n%s", raw)
+		}
+		if hasPreFailingField(res, "passing") {
+			raw, _ := json.MarshalIndent(res, "", "  ")
+			t.Fatalf("result.json must not mark passing check 'passing' with a pre-failing field:\n%s", raw)
+		}
+	case "distinct_outcome":
+		if a.exit == 0 {
+			t.Fatalf("expected non-zero exit when pre-failing check still fails, got 0\n%s", out)
+		}
+		if e.head() != start {
+			t.Fatalf("HEAD moved from %s to %s; should not commit while check fails", start, e.head())
+		}
+		if len(f.reviewRequests()) != 0 {
+			t.Fatalf("got %d review requests, want 0", len(f.reviewRequests()))
+		}
+		outName, _ := res["outcome"].(string)
+		disallowed := map[string]bool{
+			"": true, "landed": true, "already_present": true, "no_progress": true,
+			"review_blocked": true, "build_blocked": true, "executor_round_limit": true,
+		}
+		if disallowed[outName] {
+			t.Fatalf("outcome = %q, want a distinct non-candidate outcome", outName)
+		}
+		ts, _ := res["terminal_stop"].(map[string]any)
+		reason, _ := ts["reason"].(map[string]any)
+		cat, _ := reason["category"].(string)
+		if cat == "" || cat == "candidate" {
+			t.Fatalf("terminal_stop.reason.category = %q, want non-candidate category", cat)
+		}
+		if outcome.Error == nil || outcome.Error.Class == "candidate" {
+			t.Fatalf("Outcome.Error = %+v, want non-candidate error", outcome.Error)
+		}
+		lower := strings.ToLower(out + "\n" + outcome.Error.Detail)
+		if !strings.Contains(lower, "before") || !strings.Contains(lower, "not attributed") {
+			t.Fatalf("stop output/detail does not state repo check failed before Build and is not attributed to candidate:\n%s\ndetail: %s", out, outcome.Error.Detail)
+		}
+		if got := e.read("app.txt"); got != "requested edit\n" {
+			t.Fatalf("candidate edit app.txt = %q, want %q", got, "requested edit\n")
+		}
+		cpPath := filepath.Join(e.root, ".kogen/local/runs", id, "checkpoint.json")
+		if _, err := os.Stat(cpPath); err != nil {
+			t.Fatalf("checkpoint missing for later resume: %v", err)
+		}
+	case "no_repair_rounds":
+		repairs, _ := res["repairs"].(float64)
+		if int(repairs) != 0 {
+			t.Fatalf("repairs = %v, want 0 for out-of-scope pre-failing check", repairs)
+		}
+		if got := len(f.requests()); got != 1 {
+			t.Fatalf("builder requests = %d, want 1 (no repair round for pre-failing check)", got)
+		}
+		if got := e.read("broken.txt"); got != "bad\n" {
+			t.Fatalf("unrelated file broken.txt = %q, want %q", got, "bad\n")
+		}
+		if got := e.read("app.txt"); got != "requested edit\n" {
+			t.Fatalf("in-scope file app.txt = %q, want %q", got, "requested edit\n")
+		}
+	}
+}
+
+func runRegressionCase(t *testing.T) {
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "guard", Run: `grep -qx baseline app.txt || { echo GUARD-REGRESSION; exit 9; }`},
+		}
+	})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "regressed\n"}))
+	f.then(sayings(5)...)
+	var outcome Outcome
+	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
+	if a.exit != 1 {
+		t.Fatalf("exit = %d, want 1 (candidate failure)\n%s", a.exit, a.shown())
+	}
+	id := e.onlyRun()
+	res := e.result(id)
+	if res["outcome"] != "no_progress" {
+		t.Fatalf("outcome = %v, want no_progress", res["outcome"])
+	}
+	ts, _ := res["terminal_stop"].(map[string]any)
+	reason, _ := ts["reason"].(map[string]any)
+	if reason["category"] != "candidate" {
+		t.Fatalf("terminal_stop.reason.category = %v, want candidate", reason["category"])
+	}
+	repairs, _ := res["repairs"].(float64)
+	if int(repairs) < 1 {
+		t.Fatalf("repairs = %v, want >= 1 for regression", repairs)
+	}
+	reqs := f.requests()
+	if len(reqs) < 2 {
+		t.Fatalf("builder requests = %d, want >= 2 (repair round for regression)", len(reqs))
+	}
+	if fb := requestText(reqs[1]); !strings.Contains(fb, "guard") {
+		t.Fatalf("repair feedback does not name regressed check 'guard':\n%s", fb)
+	}
+}
+
+func runAllGreenCase(t *testing.T) {
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "first", Run: `echo FIRST-OK`},
+			{Name: "second", Run: `echo SECOND-OK`},
+		}
+	})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "clean edit\n"}))
+	f.then(submit(f, "approve"))
+	start := e.head()
+	a := e.reviewed()
+	if a.exit != 0 || a.err != nil {
+		t.Fatalf("exit %d err %v\n%s", a.exit, a.err, a.shown())
+	}
+	id := e.onlyRun()
+	res := e.result(id)
+	out := a.out.String()
+	if res["outcome"] != "landed" {
+		t.Fatalf("outcome = %v, want landed", res["outcome"])
+	}
+	if e.gitOut("rev-list", "--count", start+"..HEAD") != "1" {
+		t.Fatalf("expected 1 commit on all-green build")
+	}
+	lower := strings.ToLower(out)
+	for _, forbidden := range []string{"baseline:", "before any edit", "failed before"} {
+		if strings.Contains(lower, forbidden) {
+			t.Fatalf("all-green output unexpectedly contains %q:\n%s", forbidden, out)
+		}
+	}
+	if hasPreFailingField(res, "first") || hasPreFailingField(res, "second") || hasAnyTopLevelPreFailingKey(res) {
+		raw, _ := json.MarshalIndent(res, "", "  ")
+		t.Fatalf("all-green result.json unexpectedly carries a pre-failing field:\n%s", raw)
+	}
+}
+
+func runInScopeFixCase(t *testing.T) {
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "broken", Run: `grep -qx fixed broken.txt || { echo BROKEN-CHECK; exit 3; }`},
+			{Name: "passing", Run: `echo PASSING-OK`},
+		}
+	})
+	e.write(project.IntentMDPath(testSlug), `# Fix the broken check
+
+Slug: fixture
+Model: not applicable — no model for this fixture
+
+Acceptance:
+- .kogen/intents/fixture/acceptance.feature
+- `+stepsFile+`
+
+Repair the failing broken check by updating broken.txt so broken passes.
+
+## Tests
+- broken check passes after fixing broken.txt: acceptance scenario (existing)
+
+## Source comparison
+- addressed: fix broken check in broken.txt; source request; contract Tests and acceptance.feature.
+
+## Feasibility
+- none
+`)
+	e.committing(map[string]string{"broken.txt": "bad\n"})
+	f := e.prov
+	f.then(
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "step 1\n"}),
+		f.calls("write_file", map[string]any{"path": "broken.txt", "content": "fixed\n"}),
+		submit(f, "approve"),
+	)
+	start := e.head()
+	a := e.reviewed()
+	if a.exit != 0 || a.err != nil {
+		t.Fatalf("exit %d err %v\n%s", a.exit, a.err, a.shown())
+	}
+	id := e.onlyRun()
+	res := e.result(id)
+	if res["outcome"] != "landed" {
+		t.Fatalf("outcome = %v, want landed", res["outcome"])
+	}
+	repairs, _ := res["repairs"].(float64)
+	if int(repairs) < 1 {
+		t.Fatalf("repairs = %v, want >= 1 (builder should be asked to repair in-scope pre-failing check)", repairs)
+	}
+	reqs := f.requests()
+	if len(reqs) < 2 {
+		t.Fatalf("builder requests = %d, want >= 2", len(reqs))
+	}
+	if fb := requestText(reqs[1]); !strings.Contains(fb, "broken") {
+		t.Fatalf("repair feedback does not name in-scope pre-failing check 'broken':\n%s", fb)
+	}
+	if e.gitOut("rev-list", "--count", start+"..HEAD") != "1" {
+		t.Fatalf("expected 1 commit")
+	}
+	if got := e.gitOut("show", "HEAD:broken.txt"); got != "fixed" {
+		t.Fatalf("committed broken.txt = %q, want %q", got, "fixed")
+	}
+}

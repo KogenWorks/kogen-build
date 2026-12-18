@@ -227,7 +227,7 @@ func (b *Attempt) externalNoEditNotice(round int, pass verify.Pass) string {
 	out.WriteString(quote)
 	out.WriteString("If a correct implementation cannot make it pass because a protected file is wrong, report a protected-file blocker with its paths, the contradiction and your observed evidence instead.\n")
 	out.WriteString(nextAction)
-	if unmet := goalFailures(pass); len(unmet) > 0 {
+	if unmet := b.unmet(pass); len(unmet) > 0 {
 		out.WriteString("\n\nUnmet verification items from pass ")
 		out.WriteString(n)
 		out.WriteString(":\n")

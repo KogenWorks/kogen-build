@@ -1,0 +1,89 @@
+{
+  "correct": {
+    "files": {
+      "build/baseline.go": {
+        "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -3,6 +3,8 @@\n import (\n \t\"context\"\n \t\"fmt\"\n+\t\"regexp\"\n+\t\"slices\"\n \t\"strings\"\n \t\"time\"\n \n@@ -35,10 +37,17 @@\n // checkComparison is one configured check, before the Build changed anything and after the\n // last whole-Intent verification pass.\n type checkComparison struct {\n-\tName    string     `json:\"name\"`\n-\tCommand string     `json:\"command\"`\n-\tBefore  checkState `json:\"before\"`\n-\tAfter   checkState `json:\"after\"`\n+\tName             string     `json:\"name\"`\n+\tCommand          string     `json:\"command\"`\n+\tBefore           checkState `json:\"before\"`\n+\tAfter            checkState `json:\"after\"`\n+\tFailedBeforeEdit bool       `json:\"failed_before_edit,omitempty\"`\n+}\n+\n+// PreFailingCheck identifies a configured check that already failed on the untouched tree.\n+type PreFailingCheck struct {\n+\tName             string `json:\"name\"`\n+\tFailedBeforeEdit bool   `json:\"failed_before_edit\"`\n }\n \n func stateOf(r verify.CommandResult) checkState {\n@@ -176,10 +185,10 @@\n \tif len(failing) == 0 {\n \t\treturn nil\n \t}\n-\tb.s.Puts(fmt.Sprintf(\"baseline: %d of %d configured check(s) fail before the Build changes anything; recorded as evidence, \"+\n-\t\t\"not as a waiver: every configured check must pass before this Build lands\", len(failing), len(b.CheckBaseline)))\n+\tb.s.Puts(fmt.Sprintf(\"baseline: %d of %d configured check(s) failed before any edit; recorded as pre-existing repo failure, \"+\n+\t\t\"not attributed to the candidate\", len(failing), len(b.CheckBaseline)))\n \tfor _, r := range failing {\n-\t\tb.s.Puts(fmt.Sprintf(\"  check %s (%s) failed (status=%d)\", r.Name, r.Command, r.Status))\n+\t\tb.s.Puts(fmt.Sprintf(\"  check %s (%s) failed before any edit (status=%d)\", r.Name, r.Command, r.Status))\n \t\tfor _, line := range strings.Split(verify.Diagnostic(r.Output), \"\\n\") {\n \t\t\tb.s.Puts(\"    \" + line)\n \t\t}\n@@ -195,6 +204,120 @@\n \t\t}\n \t}\n \treturn out\n+}\n+\n+func (b *Attempt) preFailingChecks() []PreFailingCheck {\n+\tfailing := b.baselineFailures()\n+\tif len(failing) == 0 {\n+\t\treturn nil\n+\t}\n+\tout := make([]PreFailingCheck, 0, len(failing))\n+\tfor _, r := range failing {\n+\t\tout = append(out, PreFailingCheck{Name: r.Name, FailedBeforeEdit: true})\n+\t}\n+\treturn out\n+}\n+\n+var fileTokenPattern = regexp.MustCompile(`[A-Za-z0-9_./-]+\\.[A-Za-z0-9]+`)\n+\n+func intentMentionsToken(intentText, token string) bool {\n+\tif intentText == \"\" || token == \"\" {\n+\t\treturn false\n+\t}\n+\tre := regexp.MustCompile(`(^|[^A-Za-z0-9_./-])` + regexp.QuoteMeta(token) + `($|[^A-Za-z0-9_./-])`)\n+\treturn re.MatchString(intentText)\n+}\n+\n+func failingFileTokens(r verify.CommandResult) []string {\n+\tseen := map[string]bool{}\n+\tvar out []string\n+\tfor _, src := range []string{r.Output, r.Command} {\n+\t\tfor _, m := range fileTokenPattern.FindAllString(src, -1) {\n+\t\t\tm = strings.Trim(m, \"./\")\n+\t\t\tif m == \"\" || seen[m] {\n+\t\t\t\tcontinue\n+\t\t\t}\n+\t\t\tseen[m] = true\n+\t\t\tout = append(out, m)\n+\t\t}\n+\t}\n+\treturn out\n+}\n+\n+func (b *Attempt) baselineInScope(r verify.CommandResult) bool {\n+\tif intentMentionsToken(b.IntentText, r.Name) {\n+\t\treturn true\n+\t}\n+\tfor _, f := range failingFileTokens(r) {\n+\t\tif intentMentionsToken(b.IntentText, f) {\n+\t\t\treturn true\n+\t\t}\n+\t}\n+\treturn false\n+}\n+\n+func (b *Attempt) outOfScopeBaselineFailures() map[string]bool {\n+\tfailing := b.baselineFailures()\n+\tif len(failing) == 0 {\n+\t\treturn nil\n+\t}\n+\tout := map[string]bool{}\n+\tfor _, r := range failing {\n+\t\tif !b.baselineInScope(r) {\n+\t\t\tout[r.Name] = true\n+\t\t}\n+\t}\n+\tif len(out) == 0 {\n+\t\treturn nil\n+\t}\n+\treturn out\n+}\n+\n+func (b *Attempt) withoutOutOfScope(pass verify.Pass) (verify.Pass, []string) {\n+\tskip := b.outOfScopeBaselineFailures()\n+\tif len(skip) == 0 {\n+\t\treturn pass, nil\n+\t}\n+\tfiltered := pass\n+\tfiltered.Checks = make([]verify.CommandResult, 0, len(pass.Checks))\n+\tvar stillPreFailing []string\n+\tfor _, c := range pass.Checks {\n+\t\tif skip[c.Name] && c.Status != 0 {\n+\t\t\tstillPreFailing = append(stillPreFailing, c.Name)\n+\t\t\tcontinue\n+\t\t}\n+\t\tfiltered.Checks = append(filtered.Checks, c)\n+\t}\n+\tfiltered.Failing = make([]string, 0, len(pass.Failing))\n+\tfor _, n := range pass.Failing {\n+\t\tif skip[n] {\n+\t\t\tcontinue\n+\t\t}\n+\t\tfiltered.Failing = append(filtered.Failing, n)\n+\t}\n+\tfiltered.NotRun = make([]string, 0, len(pass.NotRun))\n+\tfor _, n := range pass.NotRun {\n+\t\tif skip[n] {\n+\t\t\tcontinue\n+\t\t}\n+\t\tfiltered.NotRun = append(filtered.NotRun, n)\n+\t}\n+\tif filtered.Clean && len(filtered.Moved) == 0 && len(filtered.Failing) == 0 && len(filtered.NotRun) == 0 &&\n+\t\tlen(problemItems(filtered)) == 0 && !slices.ContainsFunc(filtered.Setup, func(c verify.CommandResult) bool { return c.Status != 0 }) &&\n+\t\t!slices.ContainsFunc(filtered.Checks, func(c verify.CommandResult) bool { return c.Status != 0 }) {\n+\t\tfiltered.Green = true\n+\t}\n+\treturn filtered, stillPreFailing\n+}\n+\n+func (b *Attempt) preFailingRepoStop(pass verify.Pass) error {\n+\tfiltered, stillPreFailing := b.withoutOutOfScope(pass)\n+\tif len(stillPreFailing) == 0 || len(goalFailures(filtered)) > 0 {\n+\t\treturn nil\n+\t}\n+\tdetail := fmt.Sprintf(\"repo check(s) %s were already failing before the Build and are not attributed to the candidate; edits are left in place for a later resume\",\n+\t\tstrings.Join(stillPreFailing, \", \"))\n+\treturn sys.Fail(\"environment\", \"pre_existing_check_failure\", detail, 3)\n }\n \n // comparison is every configured check in configured order with its baseline and its state in\n@@ -211,6 +334,9 @@\n \t\trow := checkComparison{Name: c.Name, Command: c.Run, Before: checkState{State: checkNotRun}, After: checkState{State: checkNotRun}}\n \t\tif i < len(b.CheckBaseline) && b.CheckBaseline[i].Name == c.Name {\n \t\t\trow.Before = stateOf(b.CheckBaseline[i])\n+\t\t\tif b.CheckBaseline[i].Status != 0 {\n+\t\t\t\trow.FailedBeforeEdit = true\n+\t\t\t}\n \t\t}\n \t\tif r, ok := passCheck(b.LastPass, c.Name); ok {\n \t\t\trow.After = stateOf(r)\n"
+      },
+      "build/checkreuse.go": {
+        "patch": "--- a/build/checkreuse.go\n+++ b/build/checkreuse.go\n@@ -267,11 +267,14 @@\n \t\t\t}\n \t\t}\n \t}\n-\tfor _, targeted := range []bool{true, false} {\n-\t\tfor _, i := range required {\n-\t\t\tc := b.Config.Checks[i]\n-\t\t\tif _, ok := d.reused[i]; !ok && failed[c.Name] == targeted {\n-\t\t\t\td.run = append(d.run, c)\n+\toutOfScope := b.outOfScopeBaselineFailures()\n+\tfor _, deferred := range []bool{false, true} {\n+\t\tfor _, targeted := range []bool{true, false} {\n+\t\t\tfor _, i := range required {\n+\t\t\t\tc := b.Config.Checks[i]\n+\t\t\t\tif _, ok := d.reused[i]; !ok && outOfScope[c.Name] == deferred && failed[c.Name] == targeted {\n+\t\t\t\t\td.run = append(d.run, c)\n+\t\t\t\t}\n \t\t\t}\n \t\t}\n \t}\n"
+      },
+      "build/goal.go": {
+        "patch": "--- a/build/goal.go\n+++ b/build/goal.go\n@@ -58,9 +58,13 @@\n \tif err := b.hostOrBaseStop(pass); err != nil {\n \t\treturn nil, err\n \t}\n-\tlist := goalFailures(pass)\n+\tif err := b.preFailingRepoStop(pass); err != nil {\n+\t\treturn nil, err\n+\t}\n+\tfiltered, _ := b.withoutOutOfScope(pass)\n+\tlist := goalFailures(filtered)\n \tb.greenGoal = nil\n-\tif len(list) == 0 {\n+\tif len(list) == 0 && len(goalFailures(pass)) == 0 {\n \t\tb.greenGoal = &pass\n \t}\n \tb.Run.Event(map[string]any{\"event\": \"goal_pass\", \"pass\": pass.N, \"tree\": pass.Tree, \"unmet\": core.NonNil(list)})\n"
+      },
+      "build/route.go": {
+        "patch": "--- a/build/route.go\n+++ b/build/route.go\n@@ -70,22 +70,26 @@\n \t\t\treturn verify.Pass{}, false, \"\", err\n \t\t}\n \t}\n+\tif err := b.preFailingRepoStop(pass); err != nil {\n+\t\treturn verify.Pass{}, false, \"\", err\n+\t}\n+\tfiltered, _ := b.withoutOutOfScope(pass)\n \tif b.ext != nil {\n-\t\tif err := b.externalStalled(\"\", pass); err != nil {\n+\t\tif err := b.externalStalled(\"\", filtered); err != nil {\n \t\t\treturn verify.Pass{}, false, \"\", err\n \t\t}\n \t}\n-\tif err := b.repeatedFailure(\"\", pass); err != nil {\n+\tif err := b.repeatedFailure(\"\", filtered); err != nil {\n \t\treturn verify.Pass{}, false, \"\", err\n \t}\n-\tb.remember(\"\", pass)\n-\teditedNotice := b.unmovedNotice(\"\", pass)\n-\tif len(goalFailures(pass)) > 0 {\n+\tb.remember(\"\", filtered)\n+\teditedNotice := b.unmovedNotice(\"\", filtered)\n+\tif len(goalFailures(filtered)) > 0 {\n \t\tif b.activeRebase {\n-\t\t\treturn pass, false, \"\", sys.Fail(\"verification\", \"moved_base_red\", \"the rebased candidate failed fresh verification and stays uncommitted:\\n\"+b.PassFeedback(pass, \"finish\"), 1)\n+\t\t\treturn pass, false, \"\", sys.Fail(\"verification\", \"moved_base_red\", \"the rebased candidate failed fresh verification and stays uncommitted:\\n\"+b.PassFeedback(filtered, \"finish\"), 1)\n \t\t}\n \t\tb.Repairs++\n-\t\treturn pass, false, withNotice(editedNotice, b.PassFeedback(pass, \"finish\")), nil\n+\t\treturn pass, false, withNotice(editedNotice, b.PassFeedback(filtered, \"finish\")), nil\n \t}\n \treturn pass, true, \"\", nil\n }\n"
+      },
+      "build/hooks.go": {
+        "patch": "--- a/build/hooks.go\n+++ b/build/hooks.go\n@@ -17,9 +17,10 @@\n // Deps are what a Build needs from outside: the provider client, Kogen's own tools and the\n // hook a later change fills in (the independent review of a green pass).\n type Outcome struct {\n-\tTree   string\n-\tChecks []verify.CommandResult\n-\tError  *sys.Error\n+\tTree             string\n+\tChecks           []verify.CommandResult\n+\tPreFailingChecks []PreFailingCheck\n+\tError            *sys.Error\n }\n \n type Deps struct {\n"
+      },
+      "build/build.go": {
+        "patch": "--- a/build/build.go\n+++ b/build/build.go\n@@ -146,6 +146,7 @@\n \tif b.LastPass != nil {\n \t\tout.Checks = append(out.Checks, b.LastPass.Checks...)\n \t}\n+\tout.PreFailingChecks = b.preFailingChecks()\n \tout.Tree, _ = snapshotTree(b.repo, b.Start, b.Excluded)\n }\n \n"
+      },
+      "cmd/kogen-build/main.go": {
+        "patch": "--- a/cmd/kogen-build/main.go\n+++ b/cmd/kogen-build/main.go\n@@ -27,8 +27,9 @@\n \tExitCode       int                     `json:\"exit_code\"`\n \tBranch         string                  `json:\"branch\"`\n \tTree           string                  `json:\"tree\"`\n-\tChecks         []verify.CommandResult  `json:\"checks\"`\n-\tContinuation   *build.ContinuationPlan `json:\"continuation,omitempty\"`\n+\tChecks           []verify.CommandResult  `json:\"checks\"`\n+\tPreFailingChecks []build.PreFailingCheck `json:\"pre_failing_checks,omitempty\"`\n+\tContinuation     *build.ContinuationPlan `json:\"continuation,omitempty\"`\n \tReconstruction *build.Reconstruction   `json:\"reconstruction,omitempty\"`\n \tError          *problem                `json:\"error\"`\n }\n@@ -192,6 +193,9 @@\n \tif out.Checks != nil {\n \t\tr.Checks = out.Checks\n \t}\n+\tif len(out.PreFailingChecks) > 0 {\n+\t\tr.PreFailingChecks = out.PreFailingChecks\n+\t}\n \tif out.Error != nil {\n \t\tr.Error = &problem{out.Error.Class, out.Error.Reason, out.Error.Detail}\n \t} else if err != nil {\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "omit start notice stating check failed before any edit",
+      "scenario": "Pre-failing repo check is announced at Build start without naming the passing check",
+      "step": "Then build-names-check-failing-before-edits: the pre-failing check is announced at Build start without naming the passing check",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -185,10 +185,9 @@\n \tif len(failing) == 0 {\n \t\treturn nil\n \t}\n-\tb.s.Puts(fmt.Sprintf(\"baseline: %d of %d configured check(s) failed before any edit; recorded as pre-existing repo failure, \"+\n-\t\t\"not attributed to the candidate\", len(failing), len(b.CheckBaseline)))\n+\tb.s.Puts(fmt.Sprintf(\"baseline: %d of %d configured check(s) fail\", len(failing), len(b.CheckBaseline)))\n \tfor _, r := range failing {\n-\t\tb.s.Puts(fmt.Sprintf(\"  check %s (%s) failed before any edit (status=%d)\", r.Name, r.Command, r.Status))\n+\t\tb.s.Puts(fmt.Sprintf(\"  check %s (%s) failed (status=%d)\", r.Name, r.Command, r.Status))\n \t\tfor _, line := range strings.Split(verify.Diagnostic(r.Output), \"\\n\") {\n \t\t\tb.s.Puts(\"    \" + line)\n \t\t}\n"
+        }
+      }
+    },
+    {
+      "name": "omit pre-failing field from machine-readable result",
+      "scenario": "Machine-readable result marks only the pre-failing check as failing before any edit",
+      "step": "Then build-names-check-failing-before-edits: the machine-readable result marks only the pre-failing check as failing before any edit",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -335,7 +335,7 @@\n \t\tif i < len(b.CheckBaseline) && b.CheckBaseline[i].Name == c.Name {\n \t\t\trow.Before = stateOf(b.CheckBaseline[i])\n \t\t\tif b.CheckBaseline[i].Status != 0 {\n-\t\t\t\trow.FailedBeforeEdit = true\n+\t\t\t\trow.FailedBeforeEdit = false\n \t\t\t}\n \t\t}\n \t\tif r, ok := passCheck(b.LastPass, c.Name); ok {\n"
+        }
+      }
+    },
+    {
+      "name": "report pre-failing repo check as candidate no_progress failure",
+      "scenario": "Persistent pre-failing repo check ends with a distinct non-candidate outcome and keeps edits for resume",
+      "step": "Then build-names-check-failing-before-edits: the Build ends with a distinct non-candidate outcome and keeps edits for resume",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -317,7 +317,7 @@\n \t}\n \tdetail := fmt.Sprintf(\"repo check(s) %s were already failing before the Build and are not attributed to the candidate; edits are left in place for a later resume\",\n \t\tstrings.Join(stillPreFailing, \", \"))\n-\treturn sys.Fail(\"environment\", \"pre_existing_check_failure\", detail, 3)\n+\treturn sys.Fail(\"candidate\", \"no_progress\", detail, 1)\n }\n \n // comparison is every configured check in configured order with its baseline and its state in\n"
+        }
+      }
+    },
+    {
+      "name": "spend repair rounds on out-of-scope pre-failing check",
+      "scenario": "Builder gets no repair round and edits no unrelated file for an out-of-scope pre-failing check",
+      "step": "Then build-names-check-failing-before-edits: the builder receives zero repair rounds and edits no unrelated file",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -274,6 +274,10 @@\n }\n \n func (b *Attempt) withoutOutOfScope(pass verify.Pass) (verify.Pass, []string) {\n+\treturn pass, nil\n+}\n+\n+func (b *Attempt) unusedWithoutOutOfScope(pass verify.Pass) (verify.Pass, []string) {\n \tskip := b.outOfScopeBaselineFailures()\n \tif len(skip) == 0 {\n \t\treturn pass, nil\n@@ -311,6 +315,10 @@\n }\n \n func (b *Attempt) preFailingRepoStop(pass verify.Pass) error {\n+\treturn nil\n+}\n+\n+func (b *Attempt) unusedPreFailingRepoStop(pass verify.Pass) error {\n \tfiltered, stillPreFailing := b.withoutOutOfScope(pass)\n \tif len(stillPreFailing) == 0 || len(goalFailures(filtered)) > 0 {\n \t\treturn nil\n"
+        }
+      }
+    },
+    {
+      "name": "treat regression on previously passing check as pre-failing repo check",
+      "scenario": "Check passing on untouched tree that fails after edit remains a candidate failure with repair rounds",
+      "step": "Then build-names-check-failing-before-edits: the regression ends as a candidate failure with repair rounds",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -257,15 +257,9 @@\n }\n \n func (b *Attempt) outOfScopeBaselineFailures() map[string]bool {\n-\tfailing := b.baselineFailures()\n-\tif len(failing) == 0 {\n-\t\treturn nil\n-\t}\n \tout := map[string]bool{}\n-\tfor _, r := range failing {\n-\t\tif !b.baselineInScope(r) {\n-\t\t\tout[r.Name] = true\n-\t\t}\n+\tfor _, c := range b.Config.Checks {\n+\t\tout[c.Name] = true\n \t}\n \tif len(out) == 0 {\n \t\treturn nil\n"
+        }
+      }
+    },
+    {
+      "name": "skip repair of in-scope pre-failing check named by Intent",
+      "scenario": "Pre-failing check named by the approved Intent scope is repaired by the builder and lands",
+      "step": "Then build-names-check-failing-before-edits: the builder repairs the in-scope pre-failing check and the Build lands",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -245,14 +245,6 @@\n }\n \n func (b *Attempt) baselineInScope(r verify.CommandResult) bool {\n-\tif intentMentionsToken(b.IntentText, r.Name) {\n-\t\treturn true\n-\t}\n-\tfor _, f := range failingFileTokens(r) {\n-\t\tif intentMentionsToken(b.IntentText, f) {\n-\t\t\treturn true\n-\t\t}\n-\t}\n \treturn false\n }\n \n"
+        }
+      }
+    }
+  ]
+}

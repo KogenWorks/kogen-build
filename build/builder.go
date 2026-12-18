@@ -192,7 +192,7 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.
 			}
 			unmet := feedback
 			if b.noEdit.red != nil {
-				if list := goalFailures(b.noEdit.red.pass); len(list) > 0 {
+				if list := b.unmet(b.noEdit.red.pass); len(list) > 0 {
 					var sb strings.Builder
 					sb.WriteString("Unmet verification items from pass ")
 					sb.WriteString(itoa(b.noEdit.red.pass.N))
@@ -383,7 +383,7 @@ func (b *Attempt) stageGate(ctx context.Context) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	if pass.Green && len(goalFailures(pass)) > 0 {
+	if pass.Green && len(b.unmet(pass)) > 0 {
 		pass.Green = false
 	}
 	evidence, err := b.retainStage(StageEvidence{Pass: pass, StageID: stage.ID, Index: index, Contract: b.ApprovalBytes})
@@ -413,7 +413,7 @@ func (b *Attempt) stageGate(ctx context.Context) (string, bool, error) {
 	}
 	b.remember(stage.ID, pass)
 	editedNotice := b.unmovedNotice(stage.ID, pass)
-	if !pass.Green || len(goalFailures(pass)) > 0 {
+	if reduced, _ := b.deferPreFailing(pass); !reduced.Green || len(b.unmet(pass)) > 0 {
 		b.Repairs++
 		if err := b.Track(); err != nil {
 			return "", false, err
