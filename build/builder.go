@@ -113,6 +113,11 @@ func (b *Attempt) brief() (executor.Brief, error) {
 // round. An external executor's round is a claim like any other: Kogen's baseline and HEAD
 // detection runs after it, and its round cap is enforced here.
 func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.Input, newRound bool) error {
+	defer func() {
+		if sess != nil {
+			_ = sess.Close()
+		}
+	}()
 	rounds := 0
 	if b.ext != nil && b.Executor != nil {
 		rounds = b.Executor.Rounds
@@ -172,6 +177,47 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.
 		}
 		if b.ext != nil && b.ext.maxRounds > 0 && rounds >= b.ext.maxRounds {
 			return executor.RoundLimit(b.ext.maxRounds)
+		}
+		if b.ext != nil && b.noEdit.recoveryRequested {
+			b.noEdit.recoveryRequested = false
+			b.noEdit.recovered = true
+			if b.noEdit.red != nil {
+				b.noEdit.red.noticeRound = 0
+			}
+			_ = sess.Close()
+			sess = nil
+			brief, err := b.brief()
+			if err != nil {
+				return err
+			}
+			unmet := feedback
+			if b.noEdit.red != nil {
+				if list := goalFailures(b.noEdit.red.pass); len(list) > 0 {
+					var sb strings.Builder
+					sb.WriteString("Unmet verification items from pass ")
+					sb.WriteString(itoa(b.noEdit.red.pass.N))
+					sb.WriteString(":\n")
+					for _, item := range list {
+						sb.WriteString("- ")
+						sb.WriteString(item)
+						sb.WriteByte('\n')
+					}
+					if unmet != "" {
+						sb.WriteByte('\n')
+						sb.WriteString(unmet)
+					}
+					unmet = strings.TrimSuffix(sb.String(), "\n")
+				}
+			}
+			brief.Dynamic += fmt.Sprintf("\n# Fresh recovery conversation\n\nThis is a fresh executor conversation after persistent unchanged inaction on a red tree, not restored provider history. Continue building toward the approved Intent.\n\n## Diff so far\n\n```diff\n%s\n```\n\n## Unmet verification results\n\n%s\n", b.diffSoFar(), unmet)
+			b.s.Progress(fmt.Sprintf("kogen: opening fresh recovery conversation (round %d)", b.Round+1))
+			b.Run.Event(map[string]any{"event": "executor_recovery", "role": executor.RoleBuild, "round": b.Round, "conversation": 2})
+			sess, err = b.startBuilder(ctx, brief)
+			if err != nil {
+				return err
+			}
+			in, newRound = executor.Input{Feedback: feedback}, true
+			continue
 		}
 		in, newRound = executor.Input{Feedback: feedback}, true
 	}
@@ -337,6 +383,9 @@ func (b *Attempt) stageGate(ctx context.Context) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
+	if pass.Green && len(goalFailures(pass)) > 0 {
+		pass.Green = false
+	}
 	evidence, err := b.retainStage(StageEvidence{Pass: pass, StageID: stage.ID, Index: index, Contract: b.ApprovalBytes})
 	if err != nil {
 		return "", false, err
@@ -364,7 +413,7 @@ func (b *Attempt) stageGate(ctx context.Context) (string, bool, error) {
 	}
 	b.remember(stage.ID, pass)
 	editedNotice := b.unmovedNotice(stage.ID, pass)
-	if !pass.Green {
+	if !pass.Green || len(goalFailures(pass)) > 0 {
 		b.Repairs++
 		if err := b.Track(); err != nil {
 			return "", false, err
@@ -478,7 +527,6 @@ func (b *Attempt) resumeStage(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		defer sess.Close()
 		return b.drive(ctx, sess, executor.Input{Feedback: c.Feedback}, false)
 	case StageBuilder:
 		return b.drive(ctx, b.nativeSession(c.Input, nil, nil), executor.Input{}, false)

@@ -61,6 +61,10 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 	if b.repo.Head() != "" && b.repo.Head() != b.Start {
 		return s.Verify(ctx, false)
 	}
+	if pass.Green && len(goalFailures(pass)) > 0 {
+		pass.Green = false
+		b.LastPass = &pass
+	}
 	if builderPass {
 		if err := b.hostOrBaseStop(pass); err != nil {
 			return verify.Pass{}, false, "", err
@@ -76,7 +80,7 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 	}
 	b.remember("", pass)
 	editedNotice := b.unmovedNotice("", pass)
-	if !pass.Green {
+	if len(goalFailures(pass)) > 0 {
 		if b.activeRebase {
 			return pass, false, "", sys.Fail("verification", "moved_base_red", "the rebased candidate failed fresh verification and stays uncommitted:\n"+b.PassFeedback(pass, "finish"), 1)
 		}
@@ -90,7 +94,7 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 // and the candidate tree (read as the commit reads it) is that tree.
 func (b *Attempt) unchangedSinceGreenPass() (verify.Pass, bool, error) {
 	last := b.LastPass
-	if last == nil || !last.Green || !last.Clean || last.Tree == "" {
+	if last == nil || !last.Green || !last.Clean || last.Tree == "" || len(goalFailures(*last)) > 0 {
 		return verify.Pass{}, false, nil
 	}
 	tree, err := snapshotTree(b.repo, b.Start, b.Excluded)

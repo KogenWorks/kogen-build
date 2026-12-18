@@ -23,6 +23,11 @@ type noEditWatch struct {
 	red *redPass
 	// rounds counts the builder rounds this invocation ran, and noEdits those without edits.
 	rounds, noEdits int
+	// recoveryRequested signals that persistent unchanged inaction on an external Build
+	// should close the stalled session and open one fresh recovery conversation.
+	recoveryRequested bool
+	// recovered records whether the single fresh recovery conversation has already been used.
+	recovered bool
 	// streak counts the consecutive identical red passes of an external Build, identified by
 	// streakSig (stage, candidate tree and failing-set fingerprint).
 	streak         int
@@ -196,6 +201,46 @@ func noEditNotice(round int, pass verify.Pass) string {
 		"Another round without edits stops the Build as no_progress (no edits)."
 }
 
+// externalNoEditNotice keeps the no-edit notice and adds the complete unmet verification list
+// so an external builder always sees every remaining failure instead of only the first.
+func (b *Attempt) externalNoEditNotice(round int, pass verify.Pass) string {
+	n := itoa(pass.N)
+	quote := ""
+	if q := firstFailureQuote(pass); q != "" {
+		quote = "First line of its output: " + q + "\n"
+	}
+	nextAction := "Another round without edits stops the Build as no_progress (no edits)."
+	if !b.noEdit.recovered {
+		nextAction = "Another round without edits closes this session and opens one fresh recovery conversation (subject to the round limit)."
+	}
+	var out strings.Builder
+	out.WriteString("Round ")
+	out.WriteString(itoa(round))
+	out.WriteString(" made no edits: the candidate is byte-identical to the tree verification pass ")
+	out.WriteString(n)
+	out.WriteString(" checked, so it was not verified again; pass ")
+	out.WriteString(n)
+	out.WriteString(" is still red.\n")
+	out.WriteString("Make an edit toward the first named failure: ")
+	out.WriteString(firstFailure(pass))
+	out.WriteString(".\n")
+	out.WriteString(quote)
+	out.WriteString("If a correct implementation cannot make it pass because a protected file is wrong, report a protected-file blocker with its paths, the contradiction and your observed evidence instead.\n")
+	out.WriteString(nextAction)
+	if unmet := goalFailures(pass); len(unmet) > 0 {
+		out.WriteString("\n\nUnmet verification items from pass ")
+		out.WriteString(n)
+		out.WriteString(":\n")
+		for _, item := range unmet {
+			out.WriteString("- ")
+			out.WriteString(item)
+			out.WriteByte('\n')
+		}
+		return strings.TrimSuffix(out.String(), "\n")
+	}
+	return out.String()
+}
+
 // hostFailedPass reports whether a failing check of the pass has an environment failure of a kind
 // the host-or-base rule stops on (timeout, disk, memory or files). One such check suffices.
 func hostFailedPass(pass verify.Pass) bool {
@@ -243,7 +288,14 @@ func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err er
 		first := firstFailure(pass)
 		b.s.Progress("kogen: round " + itoa(b.Round) + " made no edits; not verifying the tree of pass " + itoa(pass.N) +
 			" again; asked the builder to edit toward " + first + " or report a protected-file blocker")
+		if b.ext != nil {
+			return b.externalNoEditNotice(b.Round, pass), false, nil
+		}
 		return noEditNotice(b.Round, pass), false, nil
+	}
+	if b.ext != nil && !w.recovered {
+		w.recoveryRequested = true
+		return b.externalNoEditNotice(b.Round, pass), false, nil
 	}
 	b.s.Progress("kogen: round " + itoa(b.Round) + " made no edits")
 	e := sys.Fail("candidate", "no_progress", "no edits: round "+itoa(b.Round)+" made no edits after the builder was told round "+

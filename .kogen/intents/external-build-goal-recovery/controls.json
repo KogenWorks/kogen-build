@@ -1,0 +1,73 @@
+{
+  "correct": {
+    "files": {
+      "build/build.go": {
+        "patch": "diff --git a/build/build.go b/build/build.go\nindex 98445aa..722a40b 100644\n--- a/build/build.go\n+++ b/build/build.go\n@@ -468,7 +468,6 @@ func (b *Attempt) begin(ctx context.Context) error {\n \tif err != nil {\n \t\treturn err\n \t}\n-\tdefer sess.Close()\n \treturn b.drive(ctx, sess, executor.Input{}, true)\n }\n \n"
+      },
+      "build/builder.go": {
+        "patch": "diff --git a/build/builder.go b/build/builder.go\nindex 9bba683..1fbe8db 100644\n--- a/build/builder.go\n+++ b/build/builder.go\n@@ -113,6 +113,11 @@ func (b *Attempt) brief() (executor.Brief, error) {\n // round. An external executor's round is a claim like any other: Kogen's baseline and HEAD\n // detection runs after it, and its round cap is enforced here.\n func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.Input, newRound bool) error {\n+\tdefer func() {\n+\t\tif sess != nil {\n+\t\t\t_ = sess.Close()\n+\t\t}\n+\t}()\n \trounds := 0\n \tif b.ext != nil && b.Executor != nil {\n \t\trounds = b.Executor.Rounds\n@@ -173,6 +178,30 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.\n \t\tif b.ext != nil && b.ext.maxRounds > 0 && rounds >= b.ext.maxRounds {\n \t\t\treturn executor.RoundLimit(b.ext.maxRounds)\n \t\t}\n+\t\tif b.noEdit.needsRecovery {\n+\t\t\tb.noEdit.needsRecovery = false\n+\t\t\tb.noEdit.recovered = true\n+\t\t\tpassN, tree := 0, \"\"\n+\t\t\tif b.noEdit.red != nil {\n+\t\t\t\tb.noEdit.red.noticeRound = 0\n+\t\t\t\tpassN, tree = b.noEdit.red.pass.N, b.noEdit.red.pass.Tree\n+\t\t\t}\n+\t\t\told := sess\n+\t\t\tsess = nil\n+\t\t\t_ = old.Close()\n+\t\t\tbrief, err := b.externalRecoveryBrief(feedback)\n+\t\t\tif err != nil {\n+\t\t\t\treturn err\n+\t\t\t}\n+\t\t\tb.Run.Event(map[string]any{\"event\": \"executor_recovery\", \"round\": b.Round, \"pass\": passN, \"tree\": tree})\n+\t\t\tb.s.Progress(fmt.Sprintf(\"kogen: starting fresh recovery conversation after repeated no edits (round %d)\", b.Round))\n+\t\t\tsess, err = b.startBuilder(ctx, brief)\n+\t\t\tif err != nil {\n+\t\t\t\treturn err\n+\t\t\t}\n+\t\t\tin, newRound = executor.Input{}, true\n+\t\t\tcontinue\n+\t\t}\n \t\tin, newRound = executor.Input{Feedback: feedback}, true\n \t}\n }\n@@ -346,6 +375,9 @@ func (b *Attempt) stageGate(ctx context.Context) (string, bool, error) {\n \t\t\"event\": \"stage_pass\", \"stage_id\": stage.ID, \"stage_index\": index, \"tree\": pass.Tree,\n \t\t\"green\": pass.Green, \"failing\": core.NonNil(pass.Failing), \"not_run\": core.NonNil(pass.NotRun),\n \t})\n+\tif pass.Green && len(goalFailures(pass)) > 0 {\n+\t\tpass.Green = false\n+\t}\n \tif pass.Green {\n \t\tb.s.Progress(\"kogen: stage \" + stage.ID + \" gate passed\")\n \t} else {\n@@ -478,7 +510,6 @@ func (b *Attempt) resumeStage(ctx context.Context) error {\n \t\tif err != nil {\n \t\t\treturn err\n \t\t}\n-\t\tdefer sess.Close()\n \t\treturn b.drive(ctx, sess, executor.Input{Feedback: c.Feedback}, false)\n \tcase StageBuilder:\n \t\treturn b.drive(ctx, b.nativeSession(c.Input, nil, nil), executor.Input{}, false)\n"
+      },
+      "build/executor_external.go": {
+        "patch": "diff --git a/build/executor_external.go b/build/executor_external.go\nindex 70df50e..ccdebb4 100644\n--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -170,6 +170,21 @@ func (b *Attempt) startBuilder(ctx context.Context, brief executor.Brief) (execu\n \treturn sess, nil\n }\n \n+// externalRecoveryBrief builds the opening brief for the single fresh recovery conversation\n+// after repeated unchanged external rounds: the original context, diff so far and complete\n+// unmet verification results.\n+func (b *Attempt) externalRecoveryBrief(unmet string) (executor.Brief, error) {\n+\tbrief, err := b.brief()\n+\tif err != nil {\n+\t\treturn executor.Brief{}, err\n+\t}\n+\tbrief.Dynamic += \"\\n# Fresh recovery conversation\\n\\n\" +\n+\t\t\"Unchanged inaction persisted in the previous conversation; this is a fresh recovery conversation with the original context, the diff so far and the complete unmet verification results.\\n\\n\" +\n+\t\t\"Diff so far:\\n\" + b.diffSoFar() + \"\\n\\n\" +\n+\t\t\"Unmet verification results:\\n\" + unmet + \"\\n\"\n+\treturn brief, nil\n+}\n+\n // diagnosticMessages are the messages that carry the frozen caller diagnostic to a reviewer,\n // whichever executor built the candidate. A Build that was given `--context` holds it; a\n // resumed native Build has only its saved builder window, whose opening is followed by it.\n"
+      },
+      "build/noprogress.go": {
+        "patch": "diff --git a/build/noprogress.go b/build/noprogress.go\nindex 22b28c2..43c1dbf 100644\n--- a/build/noprogress.go\n+++ b/build/noprogress.go\n@@ -23,6 +23,9 @@ type noEditWatch struct {\n \tred *redPass\n \t// rounds counts the builder rounds this invocation ran, and noEdits those without edits.\n \trounds, noEdits int\n+\t// recovered records whether an external Build already used its one fresh recovery conversation.\n+\trecovered     bool\n+\tneedsRecovery bool\n \t// streak counts the consecutive identical red passes of an external Build, identified by\n \t// streakSig (stage, candidate tree and failing-set fingerprint).\n \tstreak         int\n@@ -243,7 +246,11 @@ func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err er\n \t\tfirst := firstFailure(pass)\n \t\tb.s.Progress(\"kogen: round \" + itoa(b.Round) + \" made no edits; not verifying the tree of pass \" + itoa(pass.N) +\n \t\t\t\" again; asked the builder to edit toward \" + first + \" or report a protected-file blocker\")\n-\t\treturn noEditNotice(b.Round, pass), false, nil\n+\t\treturn noEditNotice(b.Round, pass) + \"\\n\\n\" + b.PassFeedback(pass, \"finish\"), false, nil\n+\t}\n+\tif b.ext != nil && !w.recovered {\n+\t\tw.needsRecovery = true\n+\t\treturn b.PassFeedback(pass, \"finish\"), false, nil\n \t}\n \tb.s.Progress(\"kogen: round \" + itoa(b.Round) + \" made no edits\")\n \te := sys.Fail(\"candidate\", \"no_progress\", \"no edits: round \"+itoa(b.Round)+\" made no edits after the builder was told round \"+\n"
+      },
+      "build/route.go": {
+        "patch": "diff --git a/build/route.go b/build/route.go\nindex b306fdd..17ab81f 100644\n--- a/build/route.go\n+++ b/build/route.go\n@@ -61,6 +61,10 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,\n \tif b.repo.Head() != \"\" && b.repo.Head() != b.Start {\n \t\treturn s.Verify(ctx, false)\n \t}\n+\tif pass.Green && len(goalFailures(pass)) > 0 {\n+\t\tpass.Green = false\n+\t\tb.LastPass = &pass\n+\t}\n \tif builderPass {\n \t\tif err := b.hostOrBaseStop(pass); err != nil {\n \t\t\treturn verify.Pass{}, false, \"\", err\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "truncates no-edit feedback instead of preserving complete unmet results",
+      "scenario": "Red-to-green recovery after unchanged inaction preserves complete unmet feedback and lands",
+      "step": "Then external-build-goal-recovery: the external build satisfies the expected outcome",
+      "files": {
+        "build/noprogress.go": {
+          "patch": "diff --git a/build/noprogress.go b/build/noprogress.go\nindex 43c1dbf..bc8f0c5 100644\n--- a/build/noprogress.go\n+++ b/build/noprogress.go\n@@ -246,7 +246,7 @@ func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err er\n \t\tfirst := firstFailure(pass)\n \t\tb.s.Progress(\"kogen: round \" + itoa(b.Round) + \" made no edits; not verifying the tree of pass \" + itoa(pass.N) +\n \t\t\t\" again; asked the builder to edit toward \" + first + \" or report a protected-file blocker\")\n-\t\treturn noEditNotice(b.Round, pass) + \"\\n\\n\" + b.PassFeedback(pass, \"finish\"), false, nil\n+\t\treturn noEditNotice(b.Round, pass), false, nil\n \t}\n \tif b.ext != nil && !w.recovered {\n \t\tw.needsRecovery = true\n"
+        }
+      }
+    },
+    {
+      "name": "stops on repeated no-edit without opening one fresh recovery conversation",
+      "scenario": "Red-to-green recovery after unchanged inaction preserves complete unmet feedback and lands",
+      "step": "Then external-build-goal-recovery: the external build satisfies the expected outcome",
+      "files": {
+        "build/noprogress.go": {
+          "patch": "diff --git a/build/noprogress.go b/build/noprogress.go\nindex 43c1dbf..f874a3a 100644\n--- a/build/noprogress.go\n+++ b/build/noprogress.go\n@@ -248,10 +248,6 @@ func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err er\n \t\t\t\" again; asked the builder to edit toward \" + first + \" or report a protected-file blocker\")\n \t\treturn noEditNotice(b.Round, pass) + \"\\n\\n\" + b.PassFeedback(pass, \"finish\"), false, nil\n \t}\n-\tif b.ext != nil && !w.recovered {\n-\t\tw.needsRecovery = true\n-\t\treturn b.PassFeedback(pass, \"finish\"), false, nil\n-\t}\n \tb.s.Progress(\"kogen: round \" + itoa(b.Round) + \" made no edits\")\n \te := sys.Fail(\"candidate\", \"no_progress\", \"no edits: round \"+itoa(b.Round)+\" made no edits after the builder was told round \"+\n \t\titoa(red.noticeRound)+\" made none; verification pass \"+itoa(pass.N)+\" is still red and was not run again; edits are left in place\", 1)\n"
+        }
+      }
+    },
+    {
+      "name": "allows unbounded fresh recovery conversations instead of stopping after one",
+      "scenario": "Repeated no progress stops without success after one fresh recovery conversation",
+      "step": "Then external-build-goal-recovery: the external build satisfies the expected outcome",
+      "files": {
+        "build/builder.go": {
+          "patch": "diff --git a/build/builder.go b/build/builder.go\nindex 1fbe8db..0c44bff 100644\n--- a/build/builder.go\n+++ b/build/builder.go\n@@ -180,7 +180,6 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.\n \t\t}\n \t\tif b.noEdit.needsRecovery {\n \t\t\tb.noEdit.needsRecovery = false\n-\t\t\tb.noEdit.recovered = true\n \t\t\tpassN, tree := 0, \"\"\n \t\t\tif b.noEdit.red != nil {\n \t\t\t\tb.noEdit.red.noticeRound = 0\n"
+        }
+      }
+    },
+    {
+      "name": "resets external executor usage when starting the fresh recovery conversation",
+      "scenario": "Red-to-green recovery after unchanged inaction preserves complete unmet feedback and lands",
+      "step": "Then external-build-goal-recovery: the external build satisfies the expected outcome",
+      "files": {
+        "build/executor_external.go": {
+          "patch": "diff --git a/build/executor_external.go b/build/executor_external.go\nindex ccdebb4..a0397d7 100644\n--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -165,7 +165,11 @@ func (b *Attempt) startBuilder(ctx context.Context, brief executor.Brief) (execu\n \t\t\t\tSource: b.ext.desc.Capabilities.Usage, CostUSD: new(float64)},\n \t\t}\n \t} else {\n-\t\tb.Executor.SessionID = h.SessionID\n+\t\tb.Executor = &ExecutorState{\n+\t\t\tName: b.ext.desc.Name, Version: b.ext.desc.Version, SessionID: h.SessionID,\n+\t\t\tUsage: ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0), State: executor.UsageComplete,\n+\t\t\t\tSource: b.ext.desc.Capabilities.Usage, CostUSD: new(float64)},\n+\t\t}\n \t}\n \treturn sess, nil\n }\n"
+        }
+      }
+    },
+    {
+      "name": "reports success and skips red feedback for an external finish claim while checks remain red",
+      "scenario": "Red-to-green recovery after unchanged inaction preserves complete unmet feedback and lands",
+      "step": "Then external-build-goal-recovery: the external build satisfies the expected outcome",
+      "files": {
+        "build/route.go": {
+          "patch": "diff --git a/build/route.go b/build/route.go\nindex 17ab81f..11c89a0 100644\n--- a/build/route.go\n+++ b/build/route.go\n@@ -80,7 +80,7 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,\n \t}\n \tb.remember(\"\", pass)\n \teditedNotice := b.unmovedNotice(\"\", pass)\n-\tif !pass.Green {\n+\tif !pass.Green && b.ext == nil {\n \t\tif b.activeRebase {\n \t\t\treturn pass, false, \"\", sys.Fail(\"verification\", \"moved_base_red\", \"the rebased candidate failed fresh verification and stays uncommitted:\\n\"+b.PassFeedback(pass, \"finish\"), 1)\n \t\t}\n"
+        }
+      }
+    }
+  ]
+}

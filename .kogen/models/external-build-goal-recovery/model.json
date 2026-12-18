@@ -1,0 +1,12 @@
+{
+  "None": false,
+  "Path": ".kogen/models/external-build-goal-recovery/model.qnt",
+  "Invariants": [
+    "NoSuccessWhileRed",
+    "BoundedConversations",
+    "NoReviewWhileRed"
+  ],
+  "Seed": "1",
+  "Samples": "200",
+  "Steps": "20"
+}

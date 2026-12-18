@@ -468,7 +468,6 @@ func (b *Attempt) begin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer sess.Close()
 	return b.drive(ctx, sess, executor.Input{}, true)
 }
 

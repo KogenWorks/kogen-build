@@ -1,0 +1,296 @@
+package build
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-executor/executor/claudecode"
+	"github.com/KogenAI/kogen-executor/testkit/clauderuntime"
+	"github.com/KogenAI/kogen-loop/sys"
+)
+
+type extGoalUsageSpec struct {
+	Input  int     `json:"input"`
+	Cached int     `json:"cached"`
+	Output int     `json:"output"`
+	Cost   float64 `json:"cost"`
+}
+
+type extGoalSpec struct {
+	Mode         string             `json:"Mode"`
+	Actions      []string           `json:"Actions"`
+	Usages       []extGoalUsageSpec `json:"Usages"`
+	WantExit     int                `json:"WantExit"`
+	WantOutcome  string             `json:"WantOutcome"`
+	WantStarts   int                `json:"WantStarts"`
+	WantClosed   int                `json:"WantClosed"`
+	WantRounds   int                `json:"WantRounds"`
+	WantPasses   int                `json:"WantPasses"`
+	WantReviews  int                `json:"WantReviews"`
+	WantCommits  int                `json:"WantCommits"`
+	WantApp      string             `json:"WantApp"`
+	WantInput    int                `json:"WantInput"`
+	WantCached   int                `json:"WantCached"`
+	WantOutput   int                `json:"WantOutput"`
+	WantCost     float64            `json:"WantCost"`
+	WantCostText string             `json:"WantCostText"`
+	WantMessage  string             `json:"WantMessage"`
+}
+
+type scriptedClaudeExec struct {
+	executor.Executor
+	t       *testing.T
+	actions []string
+	inRound chan struct{}
+
+	mu       sync.Mutex
+	starts   int
+	closed   int
+	roundNum int
+}
+
+func (c *scriptedClaudeExec) Start(ctx context.Context, task executor.Task, emit executor.Sink) (executor.Session, error) {
+	c.mu.Lock()
+	c.starts++
+	c.mu.Unlock()
+	s, err := c.Executor.Start(ctx, task, emit)
+	if err != nil {
+		return nil, err
+	}
+	return &scriptedClaudeSession{Session: s, exec: c, root: task.Root}, nil
+}
+
+type scriptedClaudeSession struct {
+	executor.Session
+	exec *scriptedClaudeExec
+	root string
+}
+
+func (s *scriptedClaudeSession) Round(ctx context.Context, in executor.Input) (executor.RoundResult, error) {
+	s.exec.mu.Lock()
+	s.exec.roundNum++
+	n := s.exec.roundNum
+	s.exec.mu.Unlock()
+	action := "noop"
+	if n <= len(s.exec.actions) {
+		action = s.exec.actions[n-1]
+	}
+	switch action {
+	case "write_red":
+		writeFile(s.exec.t, filepath.Join(s.root, "app.txt"), "red\n", 0o644)
+	case "write_green":
+		writeFile(s.exec.t, filepath.Join(s.root, "app.txt"), "candidate\n", 0o644)
+	case "tamper_protected":
+		writeFile(s.exec.t, filepath.Join(s.root, project.FeaturePath(testSlug)), testFeature+"# tampered\n", 0o644)
+	case "interrupt":
+		close(s.exec.inRound)
+		<-ctx.Done()
+		return executor.RoundResult{}, context.Cause(ctx)
+	}
+	return s.Session.Round(ctx, in)
+}
+
+func (s *scriptedClaudeSession) Close() error {
+	s.exec.mu.Lock()
+	s.exec.closed++
+	s.exec.mu.Unlock()
+	return s.Session.Close()
+}
+
+func TestExternalBuildGoalRecoveryAcceptance(t *testing.T) {
+	var spec extGoalSpec
+	if err := json.Unmarshal([]byte(os.Getenv("EXTGOAL_WANT")), &spec); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "check-one", Run: "grep -qx candidate app.txt || { echo check-one-failed; exit 1; }"},
+			{Name: "check-two", Run: "grep -qx candidate app.txt || { echo check-two-failed; exit 1; }"},
+		}
+	})
+	e.useExecutor("")
+	start := e.head()
+	approvalBefore, err := os.ReadFile(project.ApprovalPath(e.root, testSlug))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var rounds [][]string
+	for _, u := range spec.Usages {
+		rounds = append(rounds, []string{clauderuntime.ResultLine(map[string]any{
+			"stop_reason":        "end_turn",
+			"permission_denials": []any{},
+			"total_cost_usd":     u.Cost,
+			"usage": map[string]any{
+				"input_tokens":                u.Input,
+				"cache_read_input_tokens":     u.Cached,
+				"cache_creation_input_tokens": 0,
+				"output_tokens":               u.Output,
+			},
+		})})
+	}
+	dir := physical(t, t.TempDir())
+	fx := clauderuntime.Install(t, clauderuntime.Options{
+		Home:     filepath.Join(dir, "home"),
+		State:    filepath.Join(dir, "state"),
+		Rounds:   rounds,
+		Checkout: physical(t, e.root),
+	})
+	exec := &scriptedClaudeExec{
+		Executor: claudecode.New(claudecode.Options{Home: fx.Home, HookCommand: []string{"/bin/true"}}),
+		t:        t,
+		actions:  spec.Actions,
+		inRound:  make(chan struct{}),
+	}
+	reviews := 0
+	provide := func(in *Input) {
+		in.External = func(project.Role) (executor.Executor, error) { return exec, nil }
+		in.Reviewer = countingReviewer{approveWithoutReview{}, &reviews}
+	}
+
+	var a *attempt
+	if spec.Mode == "interrupted_round" {
+		var done <-chan struct{}
+		a, done = e.start(provide)
+		select {
+		case <-exec.inRound:
+			a.s.Interrupt("SIGTERM")
+			<-done
+		case <-done:
+		}
+	} else {
+		a = e.build(provide)
+	}
+
+	if a.exit != spec.WantExit {
+		t.Fatalf("exit %d, want %d\n%s", a.exit, spec.WantExit, a.shown())
+	}
+	eq(t, "starts", exec.starts, spec.WantStarts)
+	eq(t, "closed", exec.closed, spec.WantClosed)
+	eq(t, "reviews", reviews, spec.WantReviews)
+	eq(t, "commits", e.gitOut("rev-list", "--count", start+"..HEAD"), fmt.Sprintf("%d", spec.WantCommits))
+
+	if spec.WantCommits == 0 {
+		approvalAfter, err := os.ReadFile(project.ApprovalPath(e.root, testSlug))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(approvalBefore, approvalAfter) {
+			t.Fatal("exact approval bytes changed")
+		}
+	}
+
+	id := e.onlyRun()
+	if spec.WantMessage != "" {
+		contains(t, "stdout", a.out.String(), spec.WantMessage)
+	}
+	if spec.WantOutcome != "" {
+		eq(t, "outcome", e.result(id)["outcome"], any(spec.WantOutcome))
+	}
+	if spec.WantPasses > 0 {
+		eq(t, "pass events", passEvents(t, e, id), spec.WantPasses)
+	}
+	if spec.WantRounds > 0 {
+		eq(t, "runtime calls", roundCalls(t, fx), fmt.Sprintf("%d", spec.WantRounds))
+	}
+	if spec.WantCommits == 1 && spec.WantApp != "" {
+		eq(t, "committed app.txt", e.gitOut("show", "HEAD:app.txt"), spec.WantApp)
+	} else if spec.WantCommits == 0 && spec.WantApp != "" {
+		eq(t, "working app.txt", e.read("app.txt"), spec.WantApp)
+	}
+
+	switch spec.Mode {
+	case "red_to_green_recovery":
+		// Conversation 1 resumed for rounds 2 and 3; conversation 2 opened fresh for round 4.
+		if slices.Contains(fx.Args(t, 1), "--resume") {
+			t.Fatalf("round 1 unexpectedly passed --resume: %v", fx.Args(t, 1))
+		}
+		if !slices.Contains(fx.Args(t, 2), "--resume") || !slices.Contains(fx.Args(t, 3), "--resume") {
+			t.Fatalf("rounds 2 and 3 must stay in conversation 1: r2=%v r3=%v", fx.Args(t, 2), fx.Args(t, 3))
+		}
+		if slices.Contains(fx.Args(t, 4), "--resume") {
+			t.Fatalf("round 4 must be a fresh recovery conversation without --resume: %v", fx.Args(t, 4))
+		}
+		// Complete unmet verification results preserved on round 2 (after red pass) and round 3 (after no-edit round).
+		for _, rn := range []int{2, 3} {
+			p := fx.Prompt(t, rn)
+			for _, want := range []string{"First (line 2)", "check-one", "check-two"} {
+				contains(t, fmt.Sprintf("round %d prompt", rn), p, want)
+			}
+		}
+		// Fresh recovery conversation (round 4) carries original context, diff so far and all unmet checks.
+		p4 := fx.Prompt(t, 4)
+		for _, want := range []string{"# Intent: Preserve the fixture", "# Protected paths", "app.txt", "First (line 2)", "check-one", "check-two"} {
+			contains(t, "recovery prompt", p4, want)
+		}
+		checkExtGoalUsage(t, e, id, a.out.String(), spec)
+
+	case "repeated_no_progress":
+		if slices.Contains(fx.Args(t, 4), "--resume") {
+			t.Fatalf("round 4 must be a fresh recovery conversation without --resume: %v", fx.Args(t, 4))
+		}
+		if !slices.Contains(fx.Args(t, 5), "--resume") {
+			t.Fatalf("round 5 must stay in conversation 2: %v", fx.Args(t, 5))
+		}
+		for _, rn := range []int{3, 5} {
+			p := fx.Prompt(t, rn)
+			for _, want := range []string{"First (line 2)", "check-one", "check-two"} {
+				contains(t, fmt.Sprintf("round %d prompt", rn), p, want)
+			}
+		}
+		p4 := fx.Prompt(t, 4)
+		for _, want := range []string{"# Intent: Preserve the fixture", "# Protected paths", "app.txt", "First (line 2)", "check-one", "check-two"} {
+			contains(t, "recovery prompt", p4, want)
+		}
+		checkExtGoalUsage(t, e, id, "", spec)
+
+	case "interrupted_round":
+		var interrupted *sys.Interrupted
+		if !errors.As(a.err, &interrupted) || interrupted.Signal != "SIGTERM" {
+			t.Fatalf("error %v, want SIGTERM *sys.Interrupted", a.err)
+		}
+		_, state := e.checkpoint(id)
+		c := state["continuation"].(map[string]any)
+		eq(t, "interrupted stage", c["stage"], any(StageTool))
+		eq(t, "interrupted owner", c["owner"], any("build"))
+
+	case "passing_control":
+		checkExtGoalUsage(t, e, id, a.out.String(), spec)
+	}
+}
+
+func checkExtGoalUsage(t *testing.T, e *env, id, stdout string, spec extGoalSpec) {
+	t.Helper()
+	ex, _ := e.result(id)["executor"].(map[string]any)
+	if ex == nil {
+		t.Fatalf("result.json missing executor: %v", e.result(id))
+	}
+	eq(t, "executor rounds", ex["rounds"], any(float64(spec.WantRounds)))
+	u, _ := ex["usage"].(map[string]any)
+	if u == nil {
+		t.Fatalf("result.json missing executor.usage: %v", ex)
+	}
+	eq(t, "usage input", u["input"], any(float64(spec.WantInput)))
+	eq(t, "usage cached", u["cached"], any(float64(spec.WantCached)))
+	eq(t, "usage output", u["output"], any(float64(spec.WantOutput)))
+	cost, ok := u["cost_usd"].(float64)
+	if !ok || math.Abs(cost-spec.WantCost) > 1e-9 {
+		t.Fatalf("usage cost_usd = %v, want %v", u["cost_usd"], spec.WantCost)
+	}
+	if stdout != "" && spec.WantCostText != "" {
+		wantLine := fmt.Sprintf("input=%d cached=%d output=%d", spec.WantInput, spec.WantCached, spec.WantOutput)
+		contains(t, "stdout usage", stdout, wantLine)
+		contains(t, "stdout cost", stdout, spec.WantCostText)
+	}
+}
