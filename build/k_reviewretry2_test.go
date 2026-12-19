@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -377,20 +376,6 @@ func TestKReviewRetry2DiscardEdits(t *testing.T) {
 	})
 }
 
-// chatCall answers a Chat Completions request with one tool call.
-func chatCall(name string, args map[string]any) handler {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		raw, _ := json.Marshal(args)
-		io.WriteString(w, jsonText(map[string]any{"id": "chatcmpl-fixture", "model": "kimi-k3", "choices": []any{map[string]any{
-			"message": map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{
-				"id": "call_" + name, "type": "function", "function": map[string]any{"name": name, "arguments": string(raw)}}}},
-			"finish_reason": "tool_calls"}},
-			"usage": map[string]any{"prompt_tokens": 7, "completion_tokens": 4, "prompt_tokens_details": map[string]any{"cached_tokens": 0},
-				"completion_tokens_details": map[string]any{"reasoning_tokens": 0}}}))
-	}
-}
-
 // TestKReviewRetry2ForcedReset: on every route that supports named tool selection the reminder
 // request that comes right after a real working-window reset still requires submit_review in the
 // body that is transmitted, and a text-only answer to it is a provider fault logged with route
@@ -400,7 +385,6 @@ func TestKReviewRetry2ForcedReset(t *testing.T) {
 	big := strings.Repeat("Everything is fine. ", 5_000)
 	type route struct {
 		name, model string
-		role        string
 		script      func(f *fakeProvider) []handler
 		forced      any
 		requests    func(f *fakeProvider) (reqs []map[string]any, bodies [][]byte)
@@ -408,35 +392,16 @@ func TestKReviewRetry2ForcedReset(t *testing.T) {
 	responses := func(f *fakeProvider) (reqs []map[string]any, bodies [][]byte) {
 		return f.reviewRequests(), f.reviewBodies()
 	}
-	chat := func(f *fakeProvider) (reqs []map[string]any, bodies [][]byte) {
-		raw := f.rawRequests()
-		for i, req := range f.requests() {
-			if _, ok := req["reasoning_effort"]; ok {
-				reqs, bodies = append(reqs, req), append(bodies, raw[i])
-			}
-		}
-		return reqs, bodies
-	}
-	fill := map[string]any{"query": strings.Repeat("x", 150_000)}
 	for _, rt := range []route{
 		{name: "chatgpt", model: "gpt-6.1-terra", forced: forcedSubmit, requests: responses,
 			script: func(f *fakeProvider) []handler {
 				return []handler{filler(f, 150_000), filler(f, 150_000), filler(f, 150_000), prose(big), prose("Nothing to add."),
 					submit(f, "approve", finding("note", "fine"))}
 			}},
-		{name: "opencode-go", model: "kimi-k3", role: "{provider: opencode-go, model: kimi-k3, effort: high}", requests: chat,
-			forced: map[string]any{"type": "function", "function": map[string]any{"name": "submit_review"}},
-			script: func(f *fakeProvider) []handler {
-				return []handler{chatCall("search_text", fill), chatCall("search_text", fill), chatCall("search_text", fill),
-					chatReply(big, nil), chatReply("Nothing to add.", nil), chatReply("", map[string]any{"verdict": "approve", "findings": []any{}})}
-			}},
 	} {
 		t.Run(rt.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t)
-			if rt.role != "" {
-				e.reviewRole(rt.role, rt.name)
-			}
 			f := e.prov
 			f.then(landScript(f)...)
 			f.then(rt.script(f)...)

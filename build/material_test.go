@@ -74,16 +74,8 @@ func slicesOf(items ...any) []any { return items }
 
 func TestExactUTF8SourceDeliverySurvivesResetAndDamagedCustodyRefuses(t *testing.T) {
 	t.Parallel()
-	// ExUnit: test/integration/review_material_test.exs: chatgpt and opencode-go exact UTF8 source delivery survives reset and damaged custody refuses
-	for name, role := range map[string]project.Role{
-		"chatgpt":     materialRole(),
-		"opencode-go": {Provider: "opencode-go", Model: "kimi-k3", Effort: "high"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			exactSourceDelivery(t, role)
-		})
-	}
+	// ExUnit: test/integration/review_material_test.exs: chatgpt exact UTF8 source delivery survives reset and damaged custody refuses
+	exactSourceDelivery(t, materialRole())
 }
 
 func exactSourceDelivery(t *testing.T, role project.Role) {

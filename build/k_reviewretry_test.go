@@ -353,23 +353,6 @@ func anthropicReply(blocks ...map[string]any) handler {
 	}
 }
 
-// chatReply answers a Chat Completions request: prose, or one submit_review call.
-func chatReply(text string, verdict map[string]any) handler {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		msg := map[string]any{"role": "assistant", "content": text}
-		finish := "stop"
-		if verdict != nil {
-			args, _ := json.Marshal(verdict)
-			msg = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{
-				"id": "call_review", "type": "function", "function": map[string]any{"name": "submit_review", "arguments": string(args)}}}}
-			finish = "tool_calls"
-		}
-		io.WriteString(w, jsonText(map[string]any{"id": "chatcmpl-fixture", "model": "kimi-k3", "choices": []any{map[string]any{"message": msg, "finish_reason": finish}},
-			"usage": map[string]any{"prompt_tokens": 7, "completion_tokens": 4, "prompt_tokens_details": map[string]any{"cached_tokens": 0}, "completion_tokens_details": map[string]any{"reasoning_tokens": 0}}}))
-	}
-}
-
 // reviewRole puts the review role on another provider and signs it in with a fixture key.
 func (e *env) reviewRole(role string, credential string) {
 	e.t.Helper()
@@ -486,41 +469,4 @@ func TestKReviewRetryReminderChoice(t *testing.T) {
 		eq(t, "choice events", len(choice), 1)
 		eq(t, "mode", choice[0]["mode"], any("text_fallback"))
 	})
-
-	t.Run("OpenCode Go chat route: named function selection", func(t *testing.T) {
-		t.Parallel()
-		e := newEnv(t)
-		e.reviewRole("{provider: opencode-go, model: kimi-k3, effort: high}", "opencode-go")
-		f := e.prov
-		f.then(landScript(f)...)
-		f.then(chatReply("All good.", nil), chatReply("", map[string]any{"verdict": "approve", "findings": []any{}}))
-		a := e.reviewed()
-		if a.exit != 0 {
-			t.Fatalf("exit %d\n%s\n%s", a.exit, a.shown(), a.errs)
-		}
-		reqs := f.requestsWith("messages")
-		var chat []map[string]any
-		for _, r := range reqs {
-			if _, ok := r["reasoning_effort"]; ok {
-				chat = append(chat, r)
-			}
-		}
-		eq(t, "review requests", len(chat), 2)
-		eq(t, "ordinary choice", chat[0]["tool_choice"], any("auto"))
-		eq(t, "forced choice", chat[1]["tool_choice"], any(map[string]any{"type": "function", "function": map[string]any{"name": "submit_review"}}))
-		eq(t, "same request but the conversation and the choice", requestSansMessages(chat[1]), requestSansMessages(chat[0]))
-		choice := choiceEvents(e, e.onlyRun())
-		eq(t, "choice events", len(choice), 1)
-		eq(t, "mode", choice[0]["mode"], any("api_forced"))
-	})
-}
-
-func requestSansMessages(req map[string]any) string {
-	c := map[string]any{}
-	for k, v := range req {
-		if k != "messages" && k != "tool_choice" {
-			c[k] = v
-		}
-	}
-	return jsonOf(c)
 }

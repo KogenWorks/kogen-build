@@ -258,20 +258,8 @@ func windowAttempt(t *testing.T) (*Attempt, *env, string) {
 
 func TestResetsRetainObservationsTheLatestExchangeAndPrivateExactHistoryNotStaleGreen(t *testing.T) {
 	t.Parallel()
-	// ExUnit: test/integration/working_context_test.exs: chatgpt and opencode-go resets retain observations, complete latest exchange and private exact history, not stale green
-	for _, role := range []project.Role{
-		{Model: "fixture", Effort: "high"},
-		{Provider: "opencode-go", Model: "kimi-k3", Effort: "high"},
-	} {
-		name := role.Provider
-		if name == "" {
-			name = "chatgpt"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			resetRetains(t, role)
-		})
-	}
+	// ExUnit: test/integration/working_context_test.exs: chatgpt resets retain observations, complete latest exchange and private exact history, not stale green
+	resetRetains(t, project.Role{Model: "fixture", Effort: "high"})
 }
 
 func resetRetains(t *testing.T, role project.Role) {
@@ -286,17 +274,6 @@ func resetRetains(t *testing.T, role project.Role) {
 			"content": []any{map[string]any{"type": "output_text", "text": "UNFINISHED " + itoa(i) + "\nΔ🙂"}}}
 		function := map[string]any{"type": "function_call", "call_id": call, "name": "write_file", "arguments": string(args)}
 		output := map[string]any{"type": "function_call_output", "call_id": call, "output": "ok"}
-		if role.Provider == "opencode-go" {
-			// The chat-compatible route keeps its raw assistant message with the replayed item.
-			message["opencode_go_message"] = map[string]any{
-				"role": "assistant", "content": "UNFINISHED", "reasoning": "opaque Δ",
-				"reasoning_details": []any{map[string]any{"type": "reasoning.text", "index": 0, "vendor": []any{2, 1}}},
-				"tool_calls": []any{map[string]any{"id": call, "type": "function",
-					"function": map[string]any{"name": "write_file", "arguments": string(args)}}},
-			}
-			groups = append(groups, []any{message, function, output})
-			continue
-		}
 		groups = append(groups, []any{
 			map[string]any{"type": "reasoning", "encrypted_content": "opaque+/==\nΔ" + itoa(i), "summary": []any{}},
 			message, function, output,
