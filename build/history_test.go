@@ -2,6 +2,7 @@ package build
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,6 +156,8 @@ func TestExactHistoryReplacement(t *testing.T) {
 			}
 			cfg.Protect = []string{p}
 			e.writeConfig(cfg)
+			e.write("retired.txt", "retired\n")
+			e.run("git", "add", "retired.txt")
 			e.run("git", "commit", "-qam", "protect history")
 			proposal, err := json.Marshal([]map[string]any{{"path": p, "before": []byte("Feature: other\n"), "after": []byte("Feature: edited\n")}})
 			if err != nil {
@@ -211,7 +214,9 @@ func TestApprovedReplacementIsInPlaceBeforeTheBuilder(t *testing.T) {
 		land          bool
 	}{
 		{"builder leaves it alone", "cat " + replacedPath + " > " + seenPath, true},
+		{"builder stages the removal of a retired file", "cat " + replacedPath + " > " + seenPath + "; git rm -q retired.txt", true},
 		{"builder changes it", "cat " + replacedPath + " > " + seenPath + "; echo more >> " + replacedPath, false},
+		{"builder stages bytes the candidate lacks", "cat " + replacedPath + " > " + seenPath + "; echo one > extra.txt; git add extra.txt; echo two > extra.txt", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := historyCandidateEnv(t)
@@ -221,6 +226,8 @@ func TestApprovedReplacementIsInPlaceBeforeTheBuilder(t *testing.T) {
 			}
 			cfg.Protect = []string{replacedPath}
 			e.writeConfig(cfg)
+			e.write("retired.txt", "retired\n")
+			e.run("git", "add", "retired.txt")
 			e.run("git", "commit", "-qam", "protect history")
 			proposal, err := json.Marshal([]map[string]any{{"path": replacedPath, "before": []byte("Feature: other\n"), "after": []byte("Feature: edited\n")}})
 			if err != nil {
@@ -242,13 +249,14 @@ func TestApprovedReplacementIsInPlaceBeforeTheBuilder(t *testing.T) {
 			r := e.reviewed()
 			eq(t, "seen by the builder", e.read(seenPath), "Feature: edited\n")
 			if !tc.land {
-				if r.exit != 1 || e.head() != start || !strings.Contains(r.shown(), "candidate/baseline_changed") {
-					t.Fatalf("got %d %s want baseline_changed without commit", r.exit, r.shown())
+				shown := r.shown() + fmt.Sprint(r.err)
+				if r.exit == 0 || e.head() != start || !strings.Contains(shown, "candidate/baseline_changed") && !strings.Contains(shown, "the staged index changed") {
+					t.Fatalf("got %d %s want a refusal without commit", r.exit, shown)
 				}
 				return
 			}
 			if r.exit != 0 || e.head() == start {
-				t.Fatalf("got %d %s want landed commit", r.exit, r.shown())
+				t.Fatalf("got %d %s want landed commit\n%s", r.exit, r.shown(), r.errs)
 			}
 			eq(t, "replacement", e.run("git", "show", "HEAD:"+replacedPath), "Feature: edited\n")
 		})

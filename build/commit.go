@@ -47,7 +47,7 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		if review.Verdict != "approve" || b.ProtectedTransition.Result == nil || !stateComplete(&b.State, &pass, b.model) {
 			return false, protectedRefusal(fmt.Errorf("final tree lacks complete verification or independent approval"))
 		}
-		if err := b.indexIntact(); err != nil {
+		if err := b.indexIntact(); err != nil && !(err.Error() == "the staged index changed" && b.indexStagesOnly(tree)) {
 			return false, err
 		}
 		if err := b.protectedTree(tree); err != nil {

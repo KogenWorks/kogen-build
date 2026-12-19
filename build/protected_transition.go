@@ -409,3 +409,46 @@ func (b *Attempt) builderProtected() []string {
 		return ok
 	})
 }
+
+// indexStagesOnly is whether every entry the Build's run changed in the index is, in the
+// index, exactly what the candidate tree holds there: staging the candidate's own files or
+// removals is not a foreign change, and the commit replaces the index with that tree anyway.
+func (b *Attempt) indexStagesOnly(tree string) bool {
+	original, err := b.indexTree(filepath.Join(b.Run.Dir, "index-at-start"))
+	if err != nil {
+		return false
+	}
+	current, err := b.indexTree(b.GitIndex)
+	if err != nil {
+		return false
+	}
+	changed, err := b.repo.Changed(original, current)
+	if err != nil {
+		return false
+	}
+	for _, p := range changed {
+		staged, err := b.repo.OK("ls-tree", current, "--", p)
+		if err != nil {
+			return false
+		}
+		want, err := b.repo.OK("ls-tree", tree, "--", p)
+		if err != nil || staged != want {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *Attempt) indexTree(path string) (string, error) {
+	data, err := readBounded(path)
+	if err != nil {
+		return "", err
+	}
+	copied := sys.TmpPath("kogen-index")
+	defer os.Remove(copied)
+	if err := os.WriteFile(copied, data, 0o600); err != nil {
+		return "", err
+	}
+	out, err := b.repo.OKEnv([]string{"GIT_INDEX_FILE=" + copied}, "write-tree")
+	return strings.TrimSpace(out), err
+}
