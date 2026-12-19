@@ -324,6 +324,9 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if err != nil {
 		return err
 	}
+	if err := missingAcceptance(root, slug, intent); err != nil {
+		return err
+	}
 	excluded, err := cleanPaths(repo, intent)
 	if err != nil {
 		return err
@@ -871,10 +874,16 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 			return verify.Pass{}, protectedRefusal(err)
 		}
 		in.Config = b.verificationConfig()
-		pass, err = b.verifyProgress(ctx, in)
+		if b.pureRemoval() {
+			pass, err = b.verifyPureRemoval(ctx, in)
+		} else {
+			pass, err = b.verifyProgress(ctx, in)
+		}
 		if err == nil && pass.Tree != exactTree {
 			return verify.Pass{}, protectedRefusal(fmt.Errorf("candidate changed before verification"))
 		}
+	} else if b.pureRemoval() {
+		pass, err = b.verifyPureRemoval(ctx, in)
 	} else {
 		pass, err = b.verifyReusing(ctx, in)
 	}
@@ -887,6 +896,9 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 		}
 	}
 	if err := b.replay(ctx, &pass); err != nil {
+		return verify.Pass{}, err
+	}
+	if err := b.runProofs(ctx, &pass); err != nil {
 		return verify.Pass{}, err
 	}
 	b.LastPass = &pass

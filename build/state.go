@@ -102,6 +102,9 @@ func validItems(items []any) bool {
 func expectedScenarios(s *State) ([]project.Scenario, bool) {
 	feature, err := readFile(s.Root, project.FeaturePath(s.Slug))
 	if err != nil {
+		if s.pureRemoval() {
+			return []project.Scenario{}, true
+		}
 		return nil, false
 	}
 	expected, err := project.ParseGherkin(string(feature))
@@ -117,11 +120,15 @@ func stateComplete(s *State, p *verify.Pass, model *project.ModelSpec) bool {
 	if !ok {
 		return false
 	}
-	if p.Complete(s.verificationConfig(), expected, model) {
+	base, ok := withoutProofs(p, oneTimeProofs(s.IntentText))
+	if !ok {
+		return false
+	}
+	if base.Complete(s.verificationConfig(), expected, model) {
 		return true
 	}
 	sub, err := s.applicableConfig(git.New(s.Root, nil), p.Tree)
-	return err == nil && sub != nil && p.Complete(sub, expected, model)
+	return err == nil && sub != nil && base.Complete(sub, expected, model)
 }
 
 // validCheckpointState is the structural check of a decoded state against its checkpoint envelope.

@@ -1,0 +1,177 @@
+package build
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+type oneTimeWitnessReport struct {
+	Exit            int                    `json:"exit"`
+	Commits         int                    `json:"commits"`
+	GoneInHEAD      bool                   `json:"gone_in_head"`
+	FeatureInHEAD   bool                   `json:"feature_in_head"`
+	ExtraFilesAdded []string               `json:"extra_files_added"`
+	Stdout          string                 `json:"stdout"`
+	Stderr          string                 `json:"stderr"`
+	ErrorCategory   string                 `json:"error_category"`
+	ErrorKind       string                 `json:"error_kind"`
+	ErrorMessage    string                 `json:"error_message"`
+	OutcomeChecks   []verify.CommandResult `json:"outcome_checks"`
+	SecondRequest   string                 `json:"second_request"`
+}
+
+func witnessFileInHEAD(e *env, rel string) bool {
+	cmd := exec.Command("git", "cat-file", "-e", "HEAD:"+rel)
+	cmd.Dir = e.root
+	cmd.Env = e.git
+	return cmd.Run() == nil
+}
+
+func witnessCommitCount(e *env, start string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(e.gitOut("rev-list", "--count", start+"..HEAD")))
+	return n
+}
+
+func witnessSetupPureRemoval(t *testing.T, proofSection string) (*env, string) {
+	t.Helper()
+	e := newEnv(t)
+	e.write("gone.txt", "to be removed\n")
+	e.run("git", "add", "gone.txt")
+	e.run("git", "commit", "-qm", "add gone.txt")
+	os.Remove(filepath.Join(e.root, project.FeaturePath(testSlug)))
+	os.Remove(filepath.Join(e.root, stepsFile))
+	intent := "# Remove gone file\n\nSlug: fixture\nModel: not applicable — pure removal\nAcceptance:\n\nRemove gone.txt.\n\n" +
+		proofSection +
+		"## Tests\n- none: pure removal verified by one-time proofs\n\n## Source comparison\n- addressed: remove gone.txt\n\n## Feasibility\n- none\n"
+	e.write(project.IntentMDPath(testSlug), intent)
+	e.approve()
+	return e, e.head()
+}
+
+func witnessSetupMixed(t *testing.T) (*env, string) {
+	t.Helper()
+	e := newEnv(t)
+	e.write("gone.txt", "to be removed\n")
+	e.run("git", "add", "gone.txt")
+	e.run("git", "commit", "-qm", "add gone.txt")
+	intent := e.read(project.IntentMDPath(testSlug)) + "\n## One-time proofs\n- gone file is absent: `test ! -e gone.txt`\n"
+	e.write(project.IntentMDPath(testSlug), intent)
+	e.approve()
+	return e, e.head()
+}
+
+func witnessRun(e *env, start string, useNativeReview bool) oneTimeWitnessReport {
+	var out Outcome
+	a := e.build(func(in *Input) {
+		in.Outcome = &out
+		if useNativeReview {
+			in.Reviewer = nativeReviewer()
+		}
+	})
+	rep := oneTimeWitnessReport{
+		Exit:            a.exit,
+		Commits:         witnessCommitCount(e, start),
+		GoneInHEAD:      witnessFileInHEAD(e, "gone.txt"),
+		FeatureInHEAD:   witnessFileInHEAD(e, project.FeaturePath(testSlug)),
+		ExtraFilesAdded: []string{},
+		Stdout:          a.out.String(),
+		Stderr:          a.errs.String(),
+		OutcomeChecks:   out.Checks,
+	}
+	if out.Error != nil {
+		rep.ErrorCategory = out.Error.Class
+		rep.ErrorKind = out.Error.Reason
+		rep.ErrorMessage = out.Error.Detail
+	} else if a.err != nil {
+		rep.ErrorCategory = "internal"
+		rep.ErrorKind = "error"
+		rep.ErrorMessage = a.err.Error()
+	}
+	if rep.Commits > 0 {
+		diff := strings.TrimSpace(e.gitOut("diff", "--name-status", start, "HEAD"))
+		for _, line := range strings.Split(diff, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && fields[0] == "A" && fields[1] != project.IntentMDPath(testSlug) {
+				rep.ExtraFilesAdded = append(rep.ExtraFilesAdded, fields[1])
+			}
+		}
+	}
+	if reqs := e.prov.requests(); len(reqs) >= 2 {
+		if b, err := json.Marshal(reqs[1]); err == nil {
+			rep.SecondRequest = string(b)
+		}
+	}
+	return rep
+}
+
+func TestOneTimeProofWitness(t *testing.T) {
+	caseName := os.Getenv("ONE_TIME_WITNESS_CASE")
+	outPath := os.Getenv("ONE_TIME_WITNESS_OUT")
+	if caseName == "" || outPath == "" {
+		t.Skip("witness env not set")
+	}
+	const proofSec = "## One-time proofs\n- gone file is absent: `test ! -e gone.txt`\n\n"
+	var payload any
+	switch caseName {
+	case "pure-removal-lands":
+		e, start := witnessSetupPureRemoval(t, proofSec)
+		e.prov.then(
+			e.prov.calls("shell", map[string]any{"command": "rm gone.txt"}),
+			submit(e.prov, "approve"),
+		)
+		payload = witnessRun(e, start, true)
+	case "failing-proof-blocks":
+		e, start := witnessSetupPureRemoval(t, proofSec)
+		e.prov.then(
+			e.prov.calls("shell", map[string]any{"command": "true"}),
+			e.prov.calls("shell", map[string]any{"command": "true"}),
+			e.prov.calls("shell", map[string]any{"command": "true"}),
+		)
+		payload = witnessRun(e, start, false)
+	case "failing-proof-repaired":
+		e, start := witnessSetupPureRemoval(t, proofSec)
+		e.prov.then(
+			e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "round 1\n"}),
+			e.prov.calls("shell", map[string]any{"command": "rm gone.txt"}),
+		)
+		payload = witnessRun(e, start, false)
+	case "mixed-scenarios-and-proof":
+		eFail, startFail := witnessSetupMixed(t)
+		eFail.prov.then(
+			eFail.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+			eFail.prov.calls("shell", map[string]any{"command": "true"}),
+			eFail.prov.calls("shell", map[string]any{"command": "true"}),
+		)
+		failRep := witnessRun(eFail, startFail, false)
+
+		ePass, startPass := witnessSetupMixed(t)
+		ePass.prov.then(
+			ePass.prov.calls(
+				"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+				"shell", map[string]any{"command": "rm gone.txt"},
+			),
+		)
+		passRep := witnessRun(ePass, startPass, false)
+		payload = map[string]any{"failing": failRep, "passing": passRep}
+	case "neither-refused":
+		e, start := witnessSetupPureRemoval(t, "")
+		payload = witnessRun(e, start, false)
+	default:
+		t.Fatalf("unknown ONE_TIME_WITNESS_CASE: %q", caseName)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

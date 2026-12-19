@@ -39,7 +39,10 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	}
 	feature, err := readFile(b.Root, project.FeaturePath(b.Slug))
 	if err != nil {
-		return executor.Brief{}, err
+		if !b.pureRemoval() {
+			return executor.Brief{}, err
+		}
+		feature = []byte("# none: this Intent is a pure removal without acceptance.feature; the one-time proofs of its Intent are verified in every pass\n")
 	}
 	knowledge := ""
 	if t, err := readFile(b.Root, ".kogen/local/knowledge/build.md"); err == nil {
@@ -52,6 +55,9 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	var checks []string
 	for _, c := range b.Config.Checks {
 		checks = append(checks, c.Name+": "+c.Run)
+	}
+	for _, p := range oneTimeProofs(b.IntentText) {
+		checks = append(checks, "one-time proof "+p.Name+": "+p.Run)
 	}
 	acceptanceRun := ""
 	if b.Config.Acceptance != nil {
@@ -73,6 +79,10 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			". Leave them and the proposal in " + project.IntentDir(b.Slug) + "/protected-changes.json untouched. Build verifies them before independent Review.\n\n"
 	}
 	featurePath := project.FeaturePath(b.Slug)
+	acceptanceLine := "acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n\n"
+	if b.pureRemoval() {
+		acceptanceLine = "acceptance: none for this Intent (verified by ## One-time proofs)\n\n"
+	}
 	notice := reuseExistingTestsNotice
 	if b.ext == nil {
 		notice = strings.Replace(notice, "Then call finish so Kogen's", "Kogen's", 1)
@@ -91,7 +101,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		"setup: " + inspectStrings(b.Config.Setup) + "\n" +
 		"fix (run once after each of your rounds): " + inspectStrings(b.Config.Fix) + "\n" +
 		"checks: " + strings.Join(checks, "; ") + "\n" +
-		"acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n\n" +
+		acceptanceLine +
 		"# Changing existing code and tests\n\n" +
 		notice + "\n\n" +
 		transition +

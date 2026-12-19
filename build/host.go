@@ -37,7 +37,13 @@ func (d delegate) Review(ctx context.Context, b *Attempt, pass verify.Pass) (App
 	if err := b.Track(); err != nil {
 		return Approved{}, err
 	}
-	res, err := d.reviewer.Review(ctx, b.reviewInput(pass), reviewEnv{b})
+	in := b.reviewInput(pass)
+	cleanup, err := b.isolateFeature(&in)
+	if err != nil {
+		return Approved{}, err
+	}
+	defer cleanup()
+	res, err := d.reviewer.Review(ctx, in, reviewEnv{b})
 	return b.reviewed(res, err)
 }
 
@@ -49,6 +55,11 @@ func (d delegate) Resume(ctx context.Context, b *Attempt) (Approved, error) {
 		pass = *c.Pass
 	}
 	in := b.reviewInput(pass)
+	cleanup, err := b.isolateFeature(&in)
+	if err != nil {
+		return Approved{}, err
+	}
+	defer cleanup()
 	in.Checkpoint = &review.Checkpoint{Stage: c.Stage, Pass: c.Pass, Base: c.Base, Session: c.Review}
 	res, err := d.reviewer.Resume(ctx, in, reviewEnv{b})
 	return b.reviewed(res, err)
@@ -106,7 +117,7 @@ func (b *Attempt) reviewSubject(pass verify.Pass) review.Input {
 		text = b.intent.Text
 	}
 	cfg := b.verificationConfig()
-	commands := review.Commands{Fix: b.Config.Fix, Checks: cfg.Checks}
+	commands := review.Commands{Fix: b.Config.Fix, Checks: append(slices.Clone(cfg.Checks), oneTimeProofs(text)...)}
 	if cfg.Acceptance != nil {
 		commands.Acceptance = cfg.Acceptance.Run
 	}
