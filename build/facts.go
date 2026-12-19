@@ -101,9 +101,6 @@ func startFacts(root, slug string, run *Run, cfg *project.Config, parent, rootRu
 	if err := f.publish(c); err != nil {
 		return nil, err
 	}
-	if err := project.WritePackageFacts(root, slug, cfg); err != nil {
-		return nil, err
-	}
 	return f, nil
 }
 

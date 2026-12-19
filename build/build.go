@@ -376,6 +376,9 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if err != nil {
 		return err
 	}
+	if err := project.WritePackageFacts(root, slug, cfg); err != nil {
+		return err
+	}
 	if in.Context != nil {
 		if err := in.Context.capture(run); err != nil {
 			return err
