@@ -457,6 +457,9 @@ func (b *Attempt) begin(ctx context.Context) error {
 	if err := b.recordBaseline(ctx); err != nil {
 		return err
 	}
+	if err := b.applyProtectedReplacements(); err != nil {
+		return err
+	}
 	b.s.Puts("building " + b.Slug)
 	if err := b.facts.update(b, "building", ""); err != nil {
 		return err

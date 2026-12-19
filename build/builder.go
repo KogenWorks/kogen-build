@@ -69,8 +69,8 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		}
 		slices.Sort(paths)
 		transition = "# Exact protected replacements\n\n" +
-			"The existing approval authorizes only the whole after bytes in " + project.IntentDir(b.Slug) + "/protected-changes.json for: " + strings.Join(paths, ", ") +
-			". Materialize those files at their exact paths with their original modes. Do not edit the proposal or any other protected file. Build verifies the resulting configuration before independent Review.\n\n"
+			"Build has already written the approved final bytes of these files: " + strings.Join(paths, ", ") +
+			". Leave them and the proposal in " + project.IntentDir(b.Slug) + "/protected-changes.json untouched. Build verifies them before independent Review.\n\n"
 	}
 	featurePath := project.FeaturePath(b.Slug)
 	notice := reuseExistingTestsNotice

@@ -388,6 +388,18 @@ func (b *Attempt) protectedTree(tree string) error {
 	return nil
 }
 
+func (b *Attempt) applyProtectedReplacements() error {
+	if b.protected == nil {
+		return nil
+	}
+	for p, after := range b.protected.replacements {
+		if err := os.WriteFile(filepath.Join(b.Root, p), after, 0); err != nil {
+			return err
+		}
+	}
+	return b.BaselineIntact()
+}
+
 func (b *Attempt) builderProtected() []string {
 	if b.protected == nil {
 		return b.Baseline
