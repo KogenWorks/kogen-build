@@ -6,13 +6,14 @@ import (
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-loop/sys"
 )
 
 // build/build.go, build/resume.go and build/recover.go read the project configuration of the
 // checkout, build/builder.go and build/host.go the commands and the acceptance in it and the
 // models in .kogen/models.yaml, build/build.go and build/executor_external.go the roles.
 func TestLoadConfigReadsTheProjectConfiguration(t *testing.T) {
-	var _ func(string) (*project.Config, error) = project.LoadConfig
+	var _ func(string, ...*sys.Session) (*project.Config, error) = project.LoadConfig
 	equal(t, "project.ConfigPath", project.ConfigPath, ".kogen/project.yaml")
 	var _ string = project.ConfigPath
 

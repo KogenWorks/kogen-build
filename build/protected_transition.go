@@ -286,36 +286,32 @@ func (b *Attempt) protectedIntact(requireExact bool) error {
 // Keep original protect rules and ordinary new-file guards. If the Intent itself
 // is replaced, its new Acceptance declarations are not baseline authority.
 func (b *Attempt) addedProtectedPaths() ([]string, error) {
-	var paths []string
-	if _, changed := b.protected.replacements[project.IntentMDPath(b.Slug)]; changed {
-		cfg := *b.Config
-		protected, err := project.Protected(b.Root, &cfg)
+	cfg := *b.Config
+	paths, err := project.Protected(b.Root, &cfg)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(filepath.Join(b.Root, project.ModelsPath)); err == nil || !os.IsNotExist(err) {
+		paths = append(paths, project.ModelsPath)
+	}
+	err = filepath.WalkDir(filepath.Join(b.Root, project.IntentDir(b.Slug)), func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			paths = append(paths, filepath.ToSlash(strings.TrimPrefix(path, b.Root+string(os.PathSeparator))))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, changed := b.protected.replacements[project.IntentMDPath(b.Slug)]; !changed {
+		intent, err := project.LoadIntent(b.Root, b.Slug)
 		if err != nil {
 			return nil, err
 		}
-		paths = append(protected, project.ModelsPath)
-		if _, err := os.Lstat(filepath.Join(b.Root, project.ModelsPath)); os.IsNotExist(err) {
-			paths = protected
-		}
-		dir := project.IntentDir(b.Slug)
-		err = filepath.WalkDir(filepath.Join(b.Root, dir), func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() {
-				paths = append(paths, filepath.ToSlash(strings.TrimPrefix(path, b.Root+string(os.PathSeparator))))
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		var err error
-		paths, err = project.Baseline(b.Root, b.Slug, b.Config)
-		if err != nil {
-			return nil, err
-		}
+		paths = append(paths, intent.Acceptance...)
 	}
 	return slices.DeleteFunc(paths, func(p string) bool { return slices.Contains(b.Baseline, p) }), nil
 }

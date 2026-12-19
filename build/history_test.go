@@ -157,7 +157,7 @@ func TestExactHistoryReplacement(t *testing.T) {
 			cfg.Protect = []string{p}
 			e.writeConfig(cfg)
 			e.run("git", "commit", "-qam", "protect history")
-			proposal, err := json.Marshal([]map[string]any{{"path": p, "before": []byte(tc.before), "after": []byte("Feature: edited\n")}})
+			proposal, err := json.Marshal([]map[string]any{{"path": p, "before": []byte("Feature: other\n"), "after": []byte("Feature: edited\n")}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -171,6 +171,9 @@ func TestExactHistoryReplacement(t *testing.T) {
 			if err := project.WriteApproval(e.root, *a); err != nil {
 				t.Fatal(err)
 			}
+			if tc.before != "Feature: other\n" {
+				e.write(p, tc.before)
+			}
 			start := e.head()
 			f := e.prov
 			if tc.command == "" {
@@ -181,8 +184,15 @@ func TestExactHistoryReplacement(t *testing.T) {
 			var out Outcome
 			r := e.reviewed(func(in *Input) { in.Outcome = &out })
 			if !tc.land {
-				if r.exit != 1 || e.head() != start || len(f.reviewRequests()) != 0 {
-					t.Fatalf("drift was not refused before review: exit %d %s", r.exit, r.shown())
+				want := 1
+				if tc.name == "start byte drift" {
+					want = 70
+				}
+				if r.exit != want || e.head() != start || len(f.reviewRequests()) != 0 {
+					t.Fatalf("drift was not refused before review: exit %d %s %v", r.exit, r.shown(), r.err)
+				}
+				if want == 70 {
+					contains(t, "refusal", r.err.Error(), "before bytes do not match the original file")
 				}
 				return
 			}
