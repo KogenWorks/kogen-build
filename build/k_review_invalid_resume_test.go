@@ -35,7 +35,7 @@ func TestKReviewInvalidResumeRepaired(t *testing.T) {
 	e := newEnv(t)
 	f := e.prov
 	f.then(landScript(f)...)
-	f.then(repairThenApprove(f), rejectedApprove(f), rejectedApprove(f))
+	f.then(repairThenApprove(f), rejectedApprove(f), rejectedApprove(f), rejectedApprove(f), rejectedApprove(f))
 	start := e.head()
 	a := e.reviewed()
 	wantStop(t, a, "candidate/review_invalid")
@@ -121,7 +121,7 @@ func TestKReviewInvalidResumeNativeBase(t *testing.T) {
 		e.writeCheckpoint(id, doc)
 		f := e.prov
 		f.replace(rejectedApprove(f))
-		f.then(rejectedApprove(f))
+		f.then(rejectedApprove(f), rejectedApprove(f), rejectedApprove(f))
 		wantStop(t, e.resumeReviewed(id), "candidate/review_invalid")
 		child := e.childRun(id)
 		if stage := e.checkpointStage(child); stage == StageReviewOnly {

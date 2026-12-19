@@ -222,7 +222,7 @@ func TestReviewInPartsRepairIsVerifiedBeforeTheNextPart(t *testing.T) {
 	}
 }
 
-// A part that ends without a valid verdict ends the whole review: an automatic fresh review
+// A part that ends without a valid verdict twice ends the whole review: an automatic fresh review
 // starts the part sequence again from part 1, as a new review number.
 func TestReviewInPartsVerdictlessPartRestartsFromPartOne(t *testing.T) {
 	t.Parallel()
@@ -234,7 +234,7 @@ func TestReviewInPartsVerdictlessPartRestartsFromPartOne(t *testing.T) {
 	var order []string
 	f.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
 		order = append(order, fmt.Sprintf("%d", partOf(t, task)))
-		if len(order) == 2 { // review 1's part 2
+		if len(order) == 2 || len(order) == 3 { // review 1's part 2, then its reminder
 			return executor.RoundResult{Ending: executor.EndNoCall}, nil
 		}
 		return executor.RoundResult{Structured: verdictJSON("approve")}, nil
@@ -244,7 +244,7 @@ func TestReviewInPartsVerdictlessPartRestartsFromPartOne(t *testing.T) {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
 	eq(t, "commits", e.commitsSince(start), "1")
-	eq(t, "parts reviewed", strings.Join(order, ","), "1,2,1,2")
+	eq(t, "parts reviewed", strings.Join(order, ","), "1,2,2,1,2")
 	id := e.onlyRun()
 	events := e.events(id)
 	eq(t, "automatic retries", len(eventsNamed(events, "review_retry")), 1)

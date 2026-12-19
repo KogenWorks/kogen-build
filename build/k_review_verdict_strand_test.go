@@ -468,17 +468,17 @@ func TestKReviewVerdictStrandSafety(t *testing.T) {
 		}
 		eq(t, "review requests", len(f.reviewRequests()), 1)
 
-		// A rejected verdict spends only its own allowance, bounded at one send-back.
+		// A rejected verdict spends only its own allowance, bounded at three send-backs.
 		e = newEnv(t)
 		f = e.prov
 		f.then(landScript(f)...)
 		bad := finding("blocking", "An approve verdict cannot contain a blocking finding.")
-		f.then(submit(f, "approve", bad), submit(f, "approve", bad), prose("a"), prose("b"), prose("c"), prose("d"), prose("e"), prose("f"))
+		f.then(submit(f, "approve", bad), submit(f, "approve", bad), submit(f, "approve", bad), submit(f, "approve", bad), prose("a"), prose("b"), prose("c"), prose("d"), prose("e"), prose("f"))
 		wantStop(t, e.reviewed(), "candidate/review_invalid")
 		id = e.onlyRun()
 		verdicts := e.reviewVerdicts(id)
 		eq(t, "review 1 reason", verdicts[0]["reason"], any("rejected_verdict_exhausted"))
-		eq(t, "review 1 counters", counters(verdicts[0]), [2]float64{1, 0})
-		eq(t, "review requests", len(f.reviewRequests()), 8)
+		eq(t, "review 1 counters", counters(verdicts[0]), [2]float64{4, 0})
+		eq(t, "review requests", len(f.reviewRequests()), 10)
 	})
 }

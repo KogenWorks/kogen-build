@@ -54,10 +54,8 @@ func TestEnvUnreadPartsBlockAnApproval(t *testing.T) {
 	f := newFixture(t)
 	env := newEnv(t, f)
 	env.unread = []string{"part-2-of-3"}
-	env.answers = []*provider.Response{
-		submitReview(`{"verdict":"approve","findings":[]}`),
-		submitReview(`{"verdict":"approve","findings":[]}`),
-	}
+	approve := submitReview(`{"verdict":"approve","findings":[]}`)
+	env.answers = []*provider.Response{approve, approve, approve, approve}
 	res, err := review.Independent{}.Review(context.Background(), f.input(), env)
 	wantError(t, "review.Env.Unread", err, "candidate", "review_invalid")
 	out := env.requests[1].Input[len(env.requests[1].Input)-1].(map[string]any)

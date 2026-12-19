@@ -294,7 +294,7 @@ func TestKReviewRetrySafetyBoundaries(t *testing.T) {
 			eq(t, "external mode", ev["mode"], any("text_fallback"))
 			eq(t, "external executor", ev["executor"], any("claude-code"))
 		}
-		if len(eventsNamed(e.events(id), "review_tool_choice")) != 4 {
+		if len(eventsNamed(e.events(id), "review_tool_choice")) != 12 {
 			t.Fatal("each external session's correction is logged")
 		}
 		contains(t, "text correction", x.rounds(executor.RoleReview)[1].Feedback, "Not a valid verdict:")
@@ -317,7 +317,7 @@ func TestKReviewRetrySafetyBoundaries(t *testing.T) {
 		res := e.result(second)
 		eq(t, "reviews", res["reviews"], any(float64(5)))
 		usage := res["review_executor"].(map[string]any)["usage"].(map[string]any)
-		eq(t, "cumulative known reviewer usage", usage["input"], any(float64(90)))
+		eq(t, "cumulative known reviewer usage", usage["input"], any(float64(170)))
 	})
 
 	t.Run("no limit, timeout or option was raised", func(t *testing.T) {

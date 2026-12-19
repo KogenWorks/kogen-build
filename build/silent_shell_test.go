@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -82,7 +83,14 @@ func continueSilent(t *testing.T, f *fakeProvider, terminal handler) handler {
 		reqs := f.requests()
 		outputs := toolOutputsOf(reqs[len(reqs)-1])
 		var res shellResult
-		if len(outputs) == 0 || json.Unmarshal([]byte(outputs[len(outputs)-1]), &res) != nil {
+		var output string
+		if len(outputs) > 0 {
+			output = outputs[len(outputs)-1]
+			if _, rest, ok := strings.Cut(output, "\n\n"); ok && strings.HasPrefix(output, "probe ref: ") {
+				output = rest
+			}
+		}
+		if len(outputs) == 0 || json.Unmarshal([]byte(output), &res) != nil {
 			t.Errorf("the shell result is not JSON: %q", outputs)
 			refused()(w, r)
 			return

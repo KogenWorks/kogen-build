@@ -91,7 +91,16 @@ func submit(f *fakeProvider, verdict string, findings ...map[string]any) handler
 	for _, x := range findings {
 		list = append(list, x)
 	}
-	return f.calls("submit_review", map[string]any{"verdict": verdict, "findings": list})
+	args := map[string]any{"verdict": verdict, "findings": list}
+	if verdict == "changes" {
+		for _, x := range findings {
+			if x["severity"] == "blocking" {
+				args["cannot_repair"] = x["message"]
+				break
+			}
+		}
+	}
+	return f.calls("submit_review", args)
 }
 
 func finding(severity, message string) map[string]any {
@@ -136,7 +145,7 @@ func TestTheReviewerApprovesUnchangedCodeWithoutRepairs(t *testing.T) {
 		t.Fatalf("%d review requests", len(reqs))
 	}
 	req := reqs[0]
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Replace(requestInstructions(req), "\n"+review.LimitRaises+"\n", "", 1)))); got != "1aaaf6582febb8b75c1c096e7e806803ffff29b66d6e69a17b69c2d1aaf45dde" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Replace(requestInstructions(req), "\n"+review.LimitRaises+"\n", "", 1)))); got != "37b206b80136f54a0bcedb2029aa6db0f71165fc248b59bb4888e66015a1becd" {
 		t.Fatalf("emitted reviewer prompt hash = %s", got)
 	}
 	// A fresh conversation: one opening message, the reviewer's tools, no builder replay.
@@ -252,7 +261,7 @@ func TestFinalVerificationFailuresReturnToTheSameReviewerContext(t *testing.T) {
 	text := requestText(reqs[1])
 	contains(t, "second request", text, "Final verification of your repairs failed.")
 	contains(t, "second request", text, "check tidy (! grep -qx broken app.txt): failed, exit status 1")
-	contains(t, "second request", text, "use submit_review changes with a blocking finding at that protected path")
+	contains(t, "second request", text, "use submit_review changes with the concrete protection boundary in cannot_repair and in a blocking finding at that protected path")
 	contains(t, "second request", text, "then call submit_review again")
 	contains(t, "second request", text, `"write_file"`)
 	review := e.jsonFile(e.runPath(id, "review-1.json"))
@@ -305,10 +314,9 @@ func TestOneInvalidVerdictIsSentBackAndASecondEndsTheBuild(t *testing.T) {
 			want string
 		}{
 			"unknown path": {map[string]any{"verdict": "changes", "findings": []any{map[string]any{"path": "nowhere.txt", "line": 3, "severity": "blocking", "message": "x"}}}, "nowhere.txt is not a file of the repository"},
-			"no blocker":   {map[string]any{"verdict": "changes", "findings": []any{finding("note", "x")}}, "a changes verdict needs at least one blocking finding"},
-			"bad finding":  {map[string]any{"verdict": "approve", "findings": []any{map[string]any{"path": "app.txt", "line": 1.5, "severity": "note", "message": "x"}}}, "each finding needs path (string), line (integer), severity (blocking or note) and message"},
-			"no verdict":   {map[string]any{"verdict": "maybe", "findings": []any{}}, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value"},
-			"no findings":  {map[string]any{"verdict": "approve"}, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was missing"},
+			"no blocker":   {map[string]any{"verdict": "changes", "findings": []any{finding("note", "x")}}, "a changes verdict needs at least one blocking finding. Note findings: app.txt:1. Raise one of them to severity blocking, or submit an approve verdict"},
+			"bad finding":  {map[string]any{"verdict": "approve", "findings": []any{map[string]any{"path": "app.txt", "line": 1.5, "severity": "note", "message": "x"}}}, "finding 1: line must be an integer; each finding needs path (string), line (integer), severity (blocking or note) and message"},
+			"no verdict":   {map[string]any{"verdict": "maybe", "findings": []any{}}, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
 		}
 		for i, row := range reviewShapeCases() {
 			if row.accepted {
@@ -1171,7 +1179,7 @@ func TestApprovalNeedsEveryPinnedPartDeliveredInACompletedContinuation(t *testin
 		// A read and an approval in one response deliver nothing.
 		f.calls("read_file", map[string]any{"path": manual}, "submit_review", map[string]any{"verdict": "approve", "findings": []any{}})(w, r)
 	})
-	f.then(repeatHandler(submit(f, "approve"), 8)...)
+	f.then(repeatHandler(submit(f, "approve"), 16)...)
 	start := e.head()
 	a := e.reviewed()
 	if broken != "" {
@@ -1465,26 +1473,26 @@ func reviewShapeCases() []struct {
 	}{
 		{`{"verdict":"approve","findings":[]}`, true, ""},
 		{`{"verdict":"approve","findings":[{"path":"app.txt","line":1,"severity":"note","message":"PRIVATE_REVIEW_MARKER"}]}`, true, ""},
-		{`{"verdict":"changes","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"PRIVATE_REVIEW_MARKER"}]}`, true, ""},
-		{`{"verdict":"approve","findings":"[]"}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a string"},
-		{`{"verdict":"approve","findings":"[{\"path\":\"app.txt\",\"line\":1,\"severity\":\"note\",\"message\":\"PRIVATE_REVIEW_MARKER\"}]"}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a string"},
-		{`{"verdict":"approve"}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was missing"},
-		{`{"verdict":"approve","findings":null}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was null"},
-		{`{"verdict":"approve","findings":{"private":"PRIVATE_REVIEW_MARKER"}}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was an object"},
-		{`{"verdict":"approve","findings":true}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a boolean"},
-		{`{"verdict":"approve","findings":12345}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a number"},
-		{`{"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was missing"},
-		{`{"verdict":null,"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was null"},
-		{`{"verdict":12345,"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a number"},
-		{`{"verdict":false,"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a boolean"},
-		{`{"verdict":{"private":"PRIVATE_REVIEW_MARKER"},"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was an object"},
-		{`{"verdict":["PRIVATE_REVIEW_MARKER"],"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was an array"},
-		{`{"verdict":"PRIVATE_REVIEW_MARKER","findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value"},
-		{`{}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was missing; findings must be a JSON array of objects but was missing"},
-		{`{"verdict":"PRIVATE_REVIEW_MARKER","findings":"PRIVATE_REVIEW_MARKER"}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value; findings must be a JSON array of objects but was a string"},
-		{`{"verdict":"changes","findings":[]}`, false, "a changes verdict needs at least one blocking finding"},
-		{`{"verdict":"approve","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"PRIVATE_REVIEW_MARKER"}]}`, false, "an approve verdict cannot have blocking findings"},
-		{`{"verdict":"approve","findings":[{"path":"app.txt","line":1.5,"severity":"note","message":"PRIVATE_REVIEW_MARKER"}]}`, false, "each finding needs path (string), line (integer), severity (blocking or note) and message"},
+		{`{"verdict":"changes","cannot_repair":"PRIVATE_REVIEW_MARKER","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"PRIVATE_REVIEW_MARKER"}]}`, true, ""},
+		{`{"verdict":"approve","findings":"[]"}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a string. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"approve","findings":"[{\"path\":\"app.txt\",\"line\":1,\"severity\":\"note\",\"message\":\"PRIVATE_REVIEW_MARKER\"}]"}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a string. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"approve"}`, true, ""},
+		{`{"verdict":"approve","findings":null}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was null. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"approve","findings":{"private":"PRIVATE_REVIEW_MARKER"}}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was an object. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"approve","findings":true}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a boolean. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"approve","findings":12345}`, false, "submit_review needs verdict (approve or changes) and a findings list; findings must be a JSON array of objects but was a number. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was missing. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":null,"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was null. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":12345,"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a number. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":false,"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a boolean. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":{"private":"PRIVATE_REVIEW_MARKER"},"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was an object. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":["PRIVATE_REVIEW_MARKER"],"findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was an array. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"PRIVATE_REVIEW_MARKER","findings":[]}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was missing; findings must be a JSON array of objects but was missing. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"PRIVATE_REVIEW_MARKER","findings":"PRIVATE_REVIEW_MARKER"}`, false, "submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value; findings must be a JSON array of objects but was a string. A valid example: {\"verdict\":\"approve\",\"findings\":[]}"},
+		{`{"verdict":"changes","findings":[]}`, false, "a changes verdict needs at least one blocking finding. Add a finding with severity blocking, or submit an approve verdict"},
+		{`{"verdict":"approve","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"PRIVATE_REVIEW_MARKER"}]}`, false, "an approve verdict cannot have blocking findings: app.txt:1. Set the blocking findings to severity note, or submit a changes verdict with at least one blocking finding"},
+		{`{"verdict":"approve","findings":[{"path":"app.txt","line":1.5,"severity":"note","message":"PRIVATE_REVIEW_MARKER"}]}`, false, "finding 1: line must be an integer; each finding needs path (string), line (integer), severity (blocking or note) and message"},
 	}
 }
 
@@ -1501,11 +1509,9 @@ func decodeReviewArgs(t *testing.T, text string) map[string]any {
 
 func TestReviewValidateAcceptanceSet(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte("candidate"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	a := &Attempt{State: State{Root: root}}
+	e := newEnv(t)
+	e.write("app.txt", "candidate\n")
+	a := &Attempt{State: State{Root: e.root, Start: e.head()}, repo: e.gitRepo()}
 	for i, tc := range reviewShapeCases() {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			t.Parallel()
@@ -1664,7 +1670,7 @@ func TestANativeApprovalOfContentsChangedWhileItsRequestWasInFlightIsNotApplied(
 	if !strings.HasPrefix(feedback, deliveredHead) || !strings.HasSuffix(feedback, "@@ -1 +1 @@\n-candidate\n+changed outside\n\n"+deliveredGreen) {
 		t.Fatalf("feedback %q", feedback)
 	}
-	contains(t, "progress", a.errs.String(), "kogen: review 1: the candidate changed after its contents were delivered; returning the changes to the reviewer (")
+	contains(t, "progress", a.errs.String(), "kogen: review 1: the candidate changed after its contents were delivered (app.txt); returning the changes to the reviewer (")
 	lacks(t, "progress", a.errs.String(), "candidate changed after approval")
 }
 

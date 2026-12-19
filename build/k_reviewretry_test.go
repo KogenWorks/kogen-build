@@ -54,14 +54,15 @@ func TestKReviewRetryFreshConversation(t *testing.T) {
 	t.Parallel()
 	bad := finding("blocking", "An approve verdict cannot contain a blocking finding.")
 	for name, tc := range map[string]struct {
-		first  func(f *fakeProvider) []handler
-		reason string
-		want   [2]float64
+		first    func(f *fakeProvider) []handler
+		reason   string
+		want     [2]float64
+		requests int
 	}{
-		"prose-only turns": {func(f *fakeProvider) []handler { return []handler{prose("All good."), prose("Still good.")} }, "no_tool_reminder_exhausted", [2]float64{0, 1}},
+		"prose-only turns": {func(f *fakeProvider) []handler { return []handler{prose("All good."), prose("Still good.")} }, "no_tool_reminder_exhausted", [2]float64{0, 1}, 3},
 		"rejected verdicts": {func(f *fakeProvider) []handler {
-			return []handler{submit(f, "approve", bad), submit(f, "approve", bad)}
-		}, "rejected_verdict_exhausted", [2]float64{1, 0}},
+			return []handler{submit(f, "approve", bad), submit(f, "approve", bad), submit(f, "approve", bad), submit(f, "approve", bad)}
+		}, "rejected_verdict_exhausted", [2]float64{4, 0}, 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -81,21 +82,22 @@ func TestKReviewRetryFreshConversation(t *testing.T) {
 			eq(t, "builder requests", f.count()-len(f.reviewRequests()), 1)
 
 			reqs := f.reviewRequests()
-			eq(t, "review requests", len(reqs), 3)
+			eq(t, "review requests", len(reqs), tc.requests)
+			fresh := len(reqs) - 1
 			// Review 2 is a fresh conversation: its own cache identity and one opening message,
 			// with exactly the material, rules and tools review 1 was given.
-			eq(t, "fresh conversation input", len(requestInput(reqs[2])), 1)
-			eq(t, "same opening material", jsonOf(requestInput(reqs[2])[0]), jsonOf(requestInput(reqs[0])[0]))
-			eq(t, "same rules", requestInstructions(reqs[2]), requestInstructions(reqs[0]))
-			eq(t, "same tools", jsonOf(reqs[2]["tools"]), jsonOf(reqs[0]["tools"]))
-			eq(t, "same request but the conversation", requestSansInput(reqs[2]), strings.ReplaceAll(requestSansInput(reqs[0]), cacheKey(reqs[0]), cacheKey(reqs[2])))
-			if cacheKey(reqs[0]) == "" || cacheKey(reqs[0]) == cacheKey(reqs[2]) || cacheKey(reqs[0]) != cacheKey(reqs[1]) {
-				t.Fatalf("cache identities %q %q %q", cacheKey(reqs[0]), cacheKey(reqs[1]), cacheKey(reqs[2]))
+			eq(t, "fresh conversation input", len(requestInput(reqs[fresh])), 1)
+			eq(t, "same opening material", jsonOf(requestInput(reqs[fresh])[0]), jsonOf(requestInput(reqs[0])[0]))
+			eq(t, "same rules", requestInstructions(reqs[fresh]), requestInstructions(reqs[0]))
+			eq(t, "same tools", jsonOf(reqs[fresh]["tools"]), jsonOf(reqs[0]["tools"]))
+			eq(t, "same request but the conversation", requestSansInput(reqs[fresh]), strings.ReplaceAll(requestSansInput(reqs[0]), cacheKey(reqs[0]), cacheKey(reqs[fresh])))
+			if cacheKey(reqs[0]) == "" || cacheKey(reqs[0]) == cacheKey(reqs[fresh]) || cacheKey(reqs[0]) != cacheKey(reqs[1]) {
+				t.Fatalf("cache identities %q %q %q", cacheKey(reqs[0]), cacheKey(reqs[1]), cacheKey(reqs[fresh]))
 			}
 			// Neither the builder's replay nor review 1's conversation reaches review 2.
-			lacks(t, "review 2", requestText(reqs[2]), "function_call")
-			lacks(t, "review 2", requestText(reqs[2]), "Not a valid verdict")
-			lacks(t, "review 2", requestText(reqs[2]), "invalid verdict")
+			lacks(t, "review 2", requestText(reqs[fresh]), "function_call")
+			lacks(t, "review 2", requestText(reqs[fresh]), "Not a valid verdict")
+			lacks(t, "review 2", requestText(reqs[fresh]), "invalid verdict")
 
 			// The run log: review 1 invalid with its reason and counters, review 2 approved.
 			verdicts := e.reviewVerdicts(id)
@@ -217,8 +219,8 @@ func repeatHandler(h handler, n int) []handler {
 }
 
 // TestKReviewRetrySeparateAllowances: a rejected submit_review and a prose-only turn are sent
-// back once each and independently, in either order, in one conversation; a second spending of
-// either allowance ends only that allowance.
+// back independently, in either order, in one conversation (a prose-only turn once, a rejected
+// verdict three times); a further spending of either allowance ends only that allowance.
 func TestKReviewRetrySeparateAllowances(t *testing.T) {
 	t.Parallel()
 	build := func(t *testing.T, content string) (*env, *fakeProvider) {
@@ -292,17 +294,17 @@ func TestKReviewRetrySeparateAllowances(t *testing.T) {
 		// A Build holds four verdictless reviews (the first and its three fresh retries): each
 		// case below is one Build, reviews 1 to 4.
 		for name, endings := range map[string][]ending{
-			"second rejected verdict, then second prose-only turn": {
-				{[]func(*fakeProvider) handler{rejected, rejected}, "rejected_verdict_exhausted", [2]float64{1, 0}},
+			"fourth rejected verdict, then second prose-only turn": {
+				{[]func(*fakeProvider) handler{rejected, rejected, rejected, rejected}, "rejected_verdict_exhausted", [2]float64{4, 0}},
 				{[]func(*fakeProvider) handler{say, say}, "no_tool_reminder_exhausted", [2]float64{0, 1}},
-				{[]func(*fakeProvider) handler{rejected, rejected}, "rejected_verdict_exhausted", [2]float64{1, 0}},
+				{[]func(*fakeProvider) handler{rejected, rejected, rejected, rejected}, "rejected_verdict_exhausted", [2]float64{4, 0}},
 				{[]func(*fakeProvider) handler{say, say}, "no_tool_reminder_exhausted", [2]float64{0, 1}},
 			},
-			"rejected then prose then prose, and prose then rejected then rejected": {
+			"rejected then prose then prose, and prose then four rejected": {
 				{[]func(*fakeProvider) handler{rejected, say, say}, "no_tool_reminder_exhausted", [2]float64{1, 1}},
-				{[]func(*fakeProvider) handler{say, rejected, rejected}, "rejected_verdict_exhausted", [2]float64{1, 1}},
+				{[]func(*fakeProvider) handler{say, rejected, rejected, rejected, rejected}, "rejected_verdict_exhausted", [2]float64{4, 1}},
 				{[]func(*fakeProvider) handler{rejected, say, say}, "no_tool_reminder_exhausted", [2]float64{1, 1}},
-				{[]func(*fakeProvider) handler{say, rejected, rejected}, "rejected_verdict_exhausted", [2]float64{1, 1}},
+				{[]func(*fakeProvider) handler{say, rejected, rejected, rejected, rejected}, "rejected_verdict_exhausted", [2]float64{4, 1}},
 			},
 		} {
 			t.Run(name, func(t *testing.T) {

@@ -180,12 +180,12 @@ func TestIndependentReviewChangesIsTheReviewBlockedStop(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	env := newEnv(t, f)
-	env.answers = []*provider.Response{submitReview(`{"verdict":"changes","findings":[{"path":"app.txt","line":2,"severity":"blocking","message":"wrong"},{"path":"app.txt","line":3,"severity":"note","message":"minor"}]}`)}
+	env.answers = []*provider.Response{submitReview(`{"verdict":"changes","cannot_repair":"wrong","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"wrong"},{"path":"app.txt","line":1,"severity":"note","message":"minor"}]}`)}
 	res, err := review.Independent{}.Review(context.Background(), f.input(), env)
 	e := wantError(t, "review.Result.Record blocked", err, "candidate", "review_blocked")
 	eq(t, "review blocked exit", e.Exit, 1)
 	eq(t, "review blocked detail", e.Detail, "the reviewer could not resolve a substantive blocker within the approved Intent; edits are left in place")
-	deepEq(t, "review blocked lines", e.Lines, []string{"review: app.txt:2: wrong"})
+	deepEq(t, "review blocked lines", e.Lines, []string{"review: app.txt:1: wrong"})
 	eq(t, "review.Result.Record verdict", res.Record.Verdict, "changes")
 	eq(t, "review.Result.Record findings", len(res.Record.Findings), 2)
 	eq(t, "review.Result.Record tree", res.Record.Tree, f.green)
@@ -254,30 +254,30 @@ func TestIndependentReviewWithoutAVerdictIsHandedToTheBuild(t *testing.T) {
 }
 
 // TestIndependentRejectedVerdictsEndTheReviewWithoutAVerdict pins the other allowance of a
-// review: a rejected submit_review is sent back once, the second ends the review without a
+// review: a rejected submit_review is sent back three times, the fourth ends the review without a
 // verdict and counts the rejection (no forced route: the provider was not ignoring a forced call).
 func TestIndependentRejectedVerdictsEndTheReviewWithoutAVerdict(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	env := newEnv(t, f)
 	bad := `{"verdict":"changes","findings":[]}`
-	env.answers = []*provider.Response{submitReview(bad), submitReview(bad)}
+	env.answers = []*provider.Response{submitReview(bad), submitReview(bad), submitReview(bad), submitReview(bad)}
 	res, err := review.Independent{}.Review(context.Background(), f.input(), env)
 	wantError(t, "review.Invalid rejected", err, "candidate", "review_invalid")
-	eq(t, "review rejected requests", len(env.requests), 2)
+	eq(t, "review rejected requests", len(env.requests), 4)
 	inv := res.Invalid
 	if inv == nil {
 		t.Fatal("review.Result.Invalid: missing")
 	}
 	eq(t, "review.Invalid.Reason rejected", inv.Reason, "rejected_verdict_exhausted")
-	eq(t, "review.Invalid.RejectedVerdict rejected", inv.RejectedVerdict, 1)
+	eq(t, "review.Invalid.RejectedVerdict rejected", inv.RejectedVerdict, 4)
 	eq(t, "review.Invalid.NoToolReminder rejected", inv.NoToolReminder, 0)
 	eq(t, "review.Invalid.ForcedRoute rejected", inv.ForcedRoute, "")
 	eq(t, "review.Invalid.ForcedModel rejected", inv.ForcedModel, "")
 	// The rejection went back to the reviewer as the tool's result.
-	out := env.requests[1].Input[len(env.requests[1].Input)-1].(map[string]any)
+	out := env.requests[3].Input[len(env.requests[3].Input)-1].(map[string]any)
 	if s, _ := out["output"].(string); !strings.Contains(s, "a changes verdict needs at least one blocking finding") {
-		t.Errorf("review rejected: the second request's last item is %v", out)
+		t.Errorf("review rejected: the fourth request's last item is %v", out)
 	}
 }
 
@@ -443,11 +443,12 @@ func TestIndependentApprovalOfAnUnverifiedTreeIsVerifiedFirst(t *testing.T) {
 	env := newEnv(t, f)
 	env.answers = []*provider.Response{
 		submitReview(`{"verdict":"approve","findings":[]}`),
+		callTool("write_file", `{"path":"app.txt","content":"candidate\n"}`),
 		submitReview(`{"verdict":"approve","findings":[]}`),
 	}
 	env.verifies = []verify.Pass{
 		{N: 2, Clean: true, Green: false, Tree: f.other},
-		{N: 3, Clean: true, Green: true, Tree: f.other},
+		{N: 3, Clean: true, Green: true, Tree: f.green},
 	}
 	res, err := review.Independent{}.Review(context.Background(), f.input(), env)
 	if err != nil {
@@ -456,10 +457,10 @@ func TestIndependentApprovalOfAnUnverifiedTreeIsVerifiedFirst(t *testing.T) {
 	eq(t, "review Env.Verify count", env.called("Verify"), 2)
 	eq(t, "review Env.Repaired count", env.repairs, 1)
 	eq(t, "review.Result.Pass verified", res.Pass.N, 3)
-	eq(t, "review.Result.Pass verified tree", res.Pass.Tree, f.other)
-	eq(t, "review.Result.Record verified tree", res.Record.Tree, f.other)
+	eq(t, "review.Result.Pass verified tree", res.Pass.Tree, f.green)
+	eq(t, "review.Result.Record verified tree", res.Record.Tree, f.green)
 	eq(t, "review.Result.Record verified verdict", res.Record.Verdict, "approve")
-	eq(t, "review requests", len(env.requests), 2)
+	eq(t, "review requests", len(env.requests), 3)
 	// The approval waits as pending while the caller verifies.
 	var verdicts []string
 	for _, r := range env.reviewed {
@@ -476,7 +477,7 @@ func TestIndependentApprovalOfAnUnverifiedTreeIsVerifiedFirst(t *testing.T) {
 	if !strings.Contains(delivery, "Final verification of your repairs failed") || !strings.Contains(delivery, env.feedbacks[0]) {
 		t.Errorf("review Env.Feedback: the failed verification's feedback did not reach the reviewer: %q", delivery)
 	}
-	if !slices.Contains(env.progress, "kogen: review 1: the candidate changed after its contents were delivered; returning the changes to the reviewer") {
+	if !slices.Contains(env.progress, "kogen: review 1: the candidate changed after its contents were delivered (app.txt); returning the changes to the reviewer") {
 		t.Errorf("review Env.Progress: %q", env.progress)
 	}
 }

@@ -107,9 +107,10 @@ func TestExternalReviewApprovesInItsOwnSession(t *testing.T) {
 }
 
 // TestExternalReviewWithoutAVerdictIsHandedToTheBuild pins the external verdict rules build's
-// retry relies on: an invalid structured verdict goes back once as text (the next round's
-// Input.Feedback), a second ends the review without a verdict and a round that ended without a
-// call does at once; the Result carries the Invalid and the error is candidate/review_invalid.
+// retry relies on: an invalid structured verdict goes back up to three times as text (the next
+// round's Input.Feedback), a fourth ends the review without a verdict and a second round that
+// ended without a call does too (the first is answered with one reminder); the Result carries the Invalid and the error is
+// candidate/review_invalid.
 func TestExternalReviewWithoutAVerdictIsHandedToTheBuild(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -119,24 +120,30 @@ func TestExternalReviewWithoutAVerdictIsHandedToTheBuild(t *testing.T) {
 		feedbacks = append(feedbacks, ei.Feedback)
 		return sess.Round(ctx, ei)
 	}
-	x := &fakeExecutor{t: t, results: []executor.RoundResult{structured(`{"verdict":"maybe","findings":[]}`), structured(`{"verdict":"maybe","findings":[]}`)}}
+	maybe := structured(`{"verdict":"maybe","findings":[]}`)
+	x := &fakeExecutor{t: t, results: []executor.RoundResult{maybe, maybe, maybe, maybe}}
 	res, err := review.NewExternal(x, externalDescriptor(), 4).Review(context.Background(), in, newEnv(t, f))
 	wantError(t, "review.NewExternal invalid", err, "candidate", "review_invalid")
-	deepEq(t, "review.Tools.Round feedback", feedbacks, []string{"",
-		"Not a valid verdict: submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value. Submit a corrected structured verdict."})
+	eq(t, "review.Tools.Round feedback rounds", len(feedbacks), 4)
+	eq(t, "review.Tools.Round first feedback", feedbacks[0], "")
+	for _, f := range feedbacks[1:] {
+		if !strings.HasPrefix(f, "Not a valid verdict: submit_review needs verdict (approve or changes) and a findings list; verdict must be approve or changes but was a string with an unsupported value.") || !strings.HasSuffix(f, " Submit a corrected structured verdict.") {
+			t.Errorf("review.Tools.Round feedback: %q", f)
+		}
+	}
 	inv := res.Invalid
 	if inv == nil {
 		t.Fatal("review.Result.Invalid external: missing")
 	}
 	eq(t, "review.Invalid.Reason external", inv.Reason, "rejected_verdict_exhausted")
-	eq(t, "review.Invalid.RejectedVerdict external", inv.RejectedVerdict, 1)
+	eq(t, "review.Invalid.RejectedVerdict external", inv.RejectedVerdict, 4)
 	eq(t, "review.Invalid.Review external", inv.Review, 1)
 	deepEq(t, "review.Invalid.Pass external", inv.Pass, f.greenPass())
 	if inv.Base == nil || inv.Base.Tree != f.green {
 		t.Errorf("review.Invalid.Base external: %+v, want the green pass", inv.Base)
 	}
 
-	x = &fakeExecutor{t: t, results: []executor.RoundResult{{Ending: executor.EndNoCall}}}
+	x = &fakeExecutor{t: t, results: []executor.RoundResult{{Ending: executor.EndNoCall}, {Ending: executor.EndNoCall}}}
 	res, err = review.NewExternal(x, externalDescriptor(), 4).Review(context.Background(), f.input(), newEnv(t, f))
 	wantError(t, "review.NewExternal no call", err, "candidate", "review_invalid")
 	if res.Invalid == nil {
@@ -173,11 +180,11 @@ func TestExternalReviewIsNeverTheBuildersSession(t *testing.T) {
 func TestExternalReviewChangesIsTheReviewBlockedStop(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	x := &fakeExecutor{t: t, results: []executor.RoundResult{structured(`{"verdict":"changes","findings":[{"path":"app.txt","line":2,"severity":"blocking","message":"wrong"}]}`)}}
+	x := &fakeExecutor{t: t, results: []executor.RoundResult{structured(`{"verdict":"changes","findings":[{"path":"app.txt","line":1,"severity":"blocking","message":"wrong"}]}`)}}
 	env := newEnv(t, f)
 	res, err := review.NewExternal(x, externalDescriptor(), 4).Review(context.Background(), f.input(), env)
 	e := wantError(t, "review.NewExternal blocked", err, "candidate", "review_blocked")
-	deepEq(t, "review.NewExternal blocked lines", e.Lines, []string{"review: app.txt:2: wrong"})
+	deepEq(t, "review.NewExternal blocked lines", e.Lines, []string{"review: app.txt:1: wrong"})
 	eq(t, "review.NewExternal blocked verdict", res.Record.Verdict, "changes")
 	eq(t, "review.NewExternal blocked last review", env.reviewed[len(env.reviewed)-1].Verdict, "changes")
 }
