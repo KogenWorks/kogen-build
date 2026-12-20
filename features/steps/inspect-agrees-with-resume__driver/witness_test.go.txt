@@ -1,0 +1,176 @@
+package build
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-loop/sys"
+)
+
+func completionContains(list any, id string) bool {
+	items, _ := list.([]any)
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		if m["run_id"] == id {
+			return true
+		}
+	}
+	return false
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func resumeErrorFields(err error) (class, reason, detail string) {
+	if se, ok := sys.AsError(err); ok {
+		return se.Class, se.Reason, se.Detail
+	}
+	return "", "", errText(err)
+}
+
+func TestInspectAgreesWithResumeWitness(t *testing.T) {
+	caseName := os.Getenv("INSPECT_RESUME_WITNESS_CASE")
+	outPath := os.Getenv("INSPECT_RESUME_WITNESS_OUT")
+	if caseName == "" || outPath == "" {
+		t.Fatal("INSPECT_RESUME_WITNESS_CASE and INSPECT_RESUME_WITNESS_OUT are required")
+	}
+
+	var report map[string]any
+
+	switch caseName {
+	case "blocked-external-review":
+		e := newEnv(t)
+		e.setRole("review", "  review:\n    executor: claude-code\n    model: claude-opus-5-5\n    effort: xhigh\n")
+		e.run("git", "commit", "-qm", "external review")
+		e.approve()
+		e.prov.then(landScript(e.prov)...)
+		f := newLineupExec(t)
+		f.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
+			return executor.RoundResult{Structured: verdictJSON("changes", blockingFinding)}, nil
+		}
+		wantStop(t, e.build(withLineup(f)), "candidate/review_blocked")
+		id := e.onlyRun()
+		facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
+		catalog := e.jsonFile(filepath.Join(e.root, ".kogen/local/catalog.json"))
+		catEntry, _ := catalog[id].(map[string]any)
+		completion := e.jsonFile(filepath.Join(e.root, ".kogen/local/completion.json"))
+		why, cerr := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+		r := e.resume(id, withLineupResume(f))
+		rClass, rReason, rDetail := resumeErrorFields(r.err)
+		report = map[string]any{
+			"facts_resume_status":   facts["resume_status"],
+			"catalog_resume_status": catEntry["resume_status"],
+			"in_completion_resume":  completionContains(completion["resume"], id),
+			"in_completion_inspect": completionContains(completion["inspect"], id),
+			"checkpoint_refusal":    why,
+			"checkpoint_err":        errText(cerr),
+			"resume_exit":           r.exit,
+			"resume_class":          rClass,
+			"resume_reason":         rReason,
+			"resume_detail":         rDetail,
+		}
+
+	case "missing-base-and-unreadable-state":
+		missingBase := func() map[string]any {
+			e := newEnv(t)
+			e.useLineup("")
+			f := newLineupExec(t)
+			f.reviewMax = intp(2)
+			f.review = redReviewer(t)
+			wantStop(t, e.build(withLineup(f)), "candidate/executor_round_limit")
+			id := e.onlyRun()
+			doc, state := e.checkpoint(id)
+			delete(state["continuation"].(map[string]any), "base")
+			e.writeCheckpoint(id, doc)
+			why, cerr := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+			r := e.resume(id, withLineupResume(newLineupExec(t)))
+			rClass, rReason, rDetail := resumeErrorFields(r.err)
+			return map[string]any{
+				"checkpoint_refusal": why,
+				"checkpoint_err":     errText(cerr),
+				"resume_class":       rClass,
+				"resume_reason":      rReason,
+				"resume_detail":      rDetail,
+			}
+		}()
+
+		unreadableState := func() map[string]any {
+			e := newEnv(t)
+			e.useLineup("")
+			f := newLineupExec(t)
+			f.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
+				return executor.RoundResult{Structured: verdictJSON("changes", blockingFinding)}, nil
+			}
+			wantStop(t, e.build(withLineup(f)), "candidate/review_blocked")
+			id := e.onlyRun()
+			doc, state := e.checkpoint(id)
+			state["continuation"].(map[string]any)["review"] = "not-a-session"
+			e.writeCheckpoint(id, doc)
+			why, cerr := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+			r := e.resume(id, withLineupResume(newLineupExec(t)))
+			rClass, rReason, rDetail := resumeErrorFields(r.err)
+			return map[string]any{
+				"checkpoint_refusal": why,
+				"checkpoint_err":     errText(cerr),
+				"resume_class":       rClass,
+				"resume_reason":      rReason,
+				"resume_detail":      rDetail,
+			}
+		}()
+
+		report = map[string]any{
+			"missing_base":     missingBase,
+			"unreadable_state": unreadableState,
+		}
+
+	case "resumable-external-review":
+		e := newEnv(t)
+		e.useLineup("")
+		start := e.head()
+		f := newLineupExec(t)
+		f.reviewMax = intp(2)
+		f.review = redReviewer(t)
+		wantStop(t, e.build(withLineup(f)), "candidate/executor_round_limit")
+		id := e.onlyRun()
+		facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
+		catalog := e.jsonFile(filepath.Join(e.root, ".kogen/local/catalog.json"))
+		catEntry, _ := catalog[id].(map[string]any)
+		completion := e.jsonFile(filepath.Join(e.root, ".kogen/local/completion.json"))
+		why, cerr := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+		g := newLineupExec(t)
+		g.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
+			return executor.RoundResult{Structured: verdictJSON("approve")}, nil
+		}
+		r := e.resume(id, withLineupResume(g))
+		_, _, rDetail := resumeErrorFields(r.err)
+		report = map[string]any{
+			"facts_resume_status":   facts["resume_status"],
+			"catalog_resume_status": catEntry["resume_status"],
+			"in_completion_resume":  completionContains(completion["resume"], id),
+			"in_completion_inspect": completionContains(completion["inspect"], id),
+			"checkpoint_refusal":    why,
+			"checkpoint_err":        errText(cerr),
+			"resume_exit":           r.exit,
+			"resume_detail":         rDetail,
+			"commits":               e.commitsSince(start),
+		}
+
+	default:
+		t.Fatalf("unknown witness case %q", caseName)
+	}
+
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

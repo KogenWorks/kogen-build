@@ -222,3 +222,145 @@ func TestExternalBuilderReviewStageResumes(t *testing.T) {
 	eq(t, "new requests", p.count()-requests, 0)
 	eq(t, "new builder sessions", len(fx.tasks)-builds, 0)
 }
+
+func completionHasRun(list any, id string) bool {
+	items, _ := list.([]any)
+	for _, it := range items {
+		m, _ := it.(map[string]any)
+		if m["run_id"] == id {
+			return true
+		}
+	}
+	return false
+}
+
+func TestExternalReviewInspectAgreesWithResume(t *testing.T) {
+	t.Parallel()
+	t.Run("blocked external review with native builder", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.setRole("review", "  review:\n    executor: claude-code\n    model: claude-opus-5-5\n    effort: xhigh\n")
+		e.run("git", "commit", "-qm", "external review")
+		e.approve()
+		e.prov.then(landScript(e.prov)...)
+		f := newLineupExec(t)
+		f.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
+			return executor.RoundResult{Structured: verdictJSON("changes", blockingFinding)}, nil
+		}
+		wantStop(t, e.build(withLineup(f)), "candidate/review_blocked")
+		id := e.onlyRun()
+		facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
+		eq(t, "facts resume_status", facts["resume_status"], any("unsupported"))
+		blockers, _ := facts["blockers"].([]any)
+		eq(t, "blockers count", len(blockers), 1)
+		blocker, _ := blockers[0].(map[string]any)
+		eq(t, "blocker severity", blocker["severity"], any("blocking"))
+		catalog := e.jsonFile(filepath.Join(e.root, ".kogen/local/catalog.json"))
+		catEntry, _ := catalog[id].(map[string]any)
+		eq(t, "catalog resume_status", catEntry["resume_status"], any("unsupported"))
+		completion := e.jsonFile(filepath.Join(e.root, ".kogen/local/completion.json"))
+		eq(t, "completion resume", completionHasRun(completion["resume"], id), false)
+		eq(t, "completion inspect", completionHasRun(completion["inspect"], id), true)
+		why, err := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+		if err != nil {
+			t.Fatalf("CheckpointBuilderRefusal got err %v, want nil", err)
+		}
+		if why == "" {
+			t.Fatalf("CheckpointBuilderRefusal got empty string, want non-empty refusal")
+		}
+		detail := wantRefused(t, e.resume(id, withLineupResume(f)))
+		contains(t, "resume detail", detail, why)
+	})
+
+	t.Run("checkpoint refusal matches resume refusal", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name   string
+			setup  func(t *testing.T, e *env) string
+			mutate func(state map[string]any)
+			phrase string
+		}{
+			{
+				name: "missing base",
+				setup: func(t *testing.T, e *env) string {
+					t.Helper()
+					e.useLineup("")
+					f := newLineupExec(t)
+					f.reviewMax = intp(2)
+					f.review = redReviewer(t)
+					wantStop(t, e.build(withLineup(f)), "candidate/executor_round_limit")
+					return e.onlyRun()
+				},
+				mutate: func(state map[string]any) {
+					delete(state["continuation"].(map[string]any), "base")
+				},
+				phrase: "records no complete green pass that review started from",
+			},
+			{
+				name: "unreadable saved review state",
+				setup: func(t *testing.T, e *env) string {
+					t.Helper()
+					e.useLineup("")
+					f := newLineupExec(t)
+					f.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
+						return executor.RoundResult{Structured: verdictJSON("changes", blockingFinding)}, nil
+					}
+					wantStop(t, e.build(withLineup(f)), "candidate/review_blocked")
+					return e.onlyRun()
+				},
+				mutate: func(state map[string]any) {
+					state["continuation"].(map[string]any)["review"] = "not-a-session"
+				},
+				phrase: "its saved state cannot be read",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				e := newEnv(t)
+				id := tc.setup(t, e)
+				doc, state := e.checkpoint(id)
+				tc.mutate(state)
+				e.writeCheckpoint(id, doc)
+				why, err := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+				if err != nil {
+					t.Fatalf("CheckpointBuilderRefusal got err %v, want nil", err)
+				}
+				contains(t, "checkpoint refusal", why, tc.phrase)
+				detail := wantRefused(t, e.resume(id, withLineupResume(newLineupExec(t))))
+				contains(t, "resume detail", detail, why)
+			})
+		}
+	})
+
+	t.Run("resumable external review stays potentially_available", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.useLineup("")
+		start := e.head()
+		f := newLineupExec(t)
+		f.reviewMax = intp(2)
+		f.review = redReviewer(t)
+		wantStop(t, e.build(withLineup(f)), "candidate/executor_round_limit")
+		id := e.onlyRun()
+		facts := e.jsonFile(filepath.Join(e.root, ".kogen/local/facts", id+".json"))
+		eq(t, "facts resume_status", facts["resume_status"], any("potentially_available"))
+		catalog := e.jsonFile(filepath.Join(e.root, ".kogen/local/catalog.json"))
+		catEntry, _ := catalog[id].(map[string]any)
+		eq(t, "catalog resume_status", catEntry["resume_status"], any("potentially_available"))
+		completion := e.jsonFile(filepath.Join(e.root, ".kogen/local/completion.json"))
+		eq(t, "completion resume", completionHasRun(completion["resume"], id), true)
+		eq(t, "completion inspect", completionHasRun(completion["inspect"], id), true)
+		why, err := CheckpointBuilderRefusal(e.runPath(id, "checkpoint.json"))
+		if err != nil || why != "" {
+			t.Fatalf("CheckpointBuilderRefusal got (%q, %v), want (\"\", nil)", why, err)
+		}
+		g := newLineupExec(t)
+		g.review = func(n int, root string, in executor.Input, task executor.Task) (executor.RoundResult, error) {
+			return executor.RoundResult{Structured: verdictJSON("approve")}, nil
+		}
+		r := e.resume(id, withLineupResume(g))
+		eq(t, "resume exit", r.exit, 0)
+		eq(t, "commits", e.commitsSince(start), "1")
+	})
+}

@@ -1,0 +1,54 @@
+{
+  "correct": {
+    "files": {
+      "build/review_retry.go": {
+        "patch": "--- a/build/review_retry.go\n+++ b/build/review_retry.go\n@@ -435,5 +435,5 @@\n // externalReviewStage is whether the checkpoint is a review stage of an external reviewer.\n func (b *Attempt) externalReviewStage() bool {\n-\treturn b.Config.Models[\"review\"].External() &&\n+\treturn b.Config != nil && b.Config.Models[\"review\"].External() &&\n \t\tslices.Contains([]string{StageReview, StageReviewVerify, StageReviewRetry}, b.Continuation.Stage)\n }\n"
+      },
+      "build/facts.go": {
+        "patch": "--- a/build/facts.go\n+++ b/build/facts.go\n@@ -198,26 +198,34 @@\n }\n \n+func (b *Attempt) checkpointResumeRefusal() string {\n+\tif why := b.builderResumeRefusal(); why != \"\" {\n+\t\treturn why\n+\t}\n+\treturn b.externalReviewRefusal()\n+}\n+\n // CheckpointBuilderRefusal lets Inspect correct older facts without opening\n // a Build or validating a resume. An empty reason is not authorization.\n func CheckpointBuilderRefusal(path string) (string, error) {\n \traw, err := readBounded(path)\n \tif err != nil {\n \t\treturn \"\", err\n \t}\n \tvar doc struct {\n-\t\tState struct {\n-\t\t\tExecutor     *ExecutorState\n-\t\t\tContinuation struct{ Stage string }\n-\t\t}\n+\t\tState State `json:\"state\"`\n \t}\n \tif err := json.Unmarshal(raw, &doc); err != nil {\n \t\treturn \"\", err\n \t}\n-\tif doc.State.Executor == nil || doc.State.Executor.Name == \"\" || doc.State.Continuation.Stage == \"\" {\n-\t\treturn \"\", fmt.Errorf(\"missing builder executor or continuation stage\")\n+\tif doc.State.Continuation.Stage == \"\" {\n+\t\treturn \"\", fmt.Errorf(\"missing continuation stage\")\n \t}\n \tvar b Attempt\n-\tb.Executor = doc.State.Executor\n-\tb.Continuation.Stage = doc.State.Continuation.Stage\n-\treturn b.builderResumeRefusal(), nil\n+\tb.State = doc.State\n+\tif b.externalReviewStage() {\n+\t\tif intent, err := stateIntent(&b.State); err == nil {\n+\t\t\tb.model = intent.Model\n+\t\t}\n+\t}\n+\treturn b.checkpointResumeRefusal(), nil\n }\n@@ -271,7 +279,7 @@\n \t\tstatus = \"unsupported\"\n \tcase outcome == \"\":\n \t\tstatus = \"requires_validation\"\n-\tcase b.builderResumeRefusal() != \"\":\n+\tcase b.checkpointResumeRefusal() != \"\":\n \t\tstatus = \"unsupported\"\n \tdefault:\n \t\tstatus = \"potentially_available\"\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "leaves facts resume_status potentially_available for blocked external review",
+      "scenario": "Blocked external review is reported as unsupported with the resume refusal reason",
+      "step": "Then inspect-agrees-with-resume: facts report resume_status \"unsupported\", completion excludes the Build from resume, and the checkpoint refusal matches resume",
+      "files": {
+        "build/facts.go": {
+          "patch": "--- a/build/facts.go\n+++ b/build/facts.go\n@@ -279,7 +279,7 @@\n \t\tstatus = \"unsupported\"\n \tcase outcome == \"\":\n \t\tstatus = \"requires_validation\"\n-\tcase b.checkpointResumeRefusal() != \"\":\n+\tcase b.builderResumeRefusal() != \"\":\n \t\tstatus = \"unsupported\"\n \tdefault:\n \t\tstatus = \"potentially_available\"\n"
+        }
+      }
+    },
+    {
+      "name": "omits external review refusal from CheckpointBuilderRefusal",
+      "scenario": "Blocked external review is reported as unsupported with the resume refusal reason",
+      "step": "Then inspect-agrees-with-resume: facts report resume_status \"unsupported\", completion excludes the Build from resume, and the checkpoint refusal matches resume",
+      "files": {
+        "build/facts.go": {
+          "patch": "--- a/build/facts.go\n+++ b/build/facts.go\n@@ -227,5 +227,5 @@\n \t\t}\n \t}\n-\treturn b.checkpointResumeRefusal(), nil\n+\treturn b.builderResumeRefusal(), nil\n }\n \n"
+        }
+      }
+    },
+    {
+      "name": "ignores missing green base and unreadable state in CheckpointBuilderRefusal",
+      "scenario": "External review without a complete green pass or with unreadable state matches resume refusal",
+      "step": "Then inspect-agrees-with-resume: the checkpoint refusal for each case matches the resume refusal detail",
+      "files": {
+        "build/facts.go": {
+          "patch": "--- a/build/facts.go\n+++ b/build/facts.go\n@@ -200,6 +200,9 @@\n func (b *Attempt) checkpointResumeRefusal() string {\n \tif why := b.builderResumeRefusal(); why != \"\" {\n \t\treturn why\n \t}\n-\treturn b.externalReviewRefusal()\n+\tif why := b.externalReviewRefusal(); strings.Contains(why, \"blocking finding\") {\n+\t\treturn why\n+\t}\n+\treturn \"\"\n }\n"
+        }
+      }
+    },
+    {
+      "name": "refuses resumable external review stage with green base",
+      "scenario": "Resumable external review with a complete green pass stays potentially_available",
+      "step": "Then inspect-agrees-with-resume: facts report resume_status \"potentially_available\", completion includes the Build in resume, checkpoint refusal is empty, and resume lands",
+      "files": {
+        "build/facts.go": {
+          "patch": "--- a/build/facts.go\n+++ b/build/facts.go\n@@ -200,6 +200,9 @@\n func (b *Attempt) checkpointResumeRefusal() string {\n \tif why := b.builderResumeRefusal(); why != \"\" {\n \t\treturn why\n \t}\n-\treturn b.externalReviewRefusal()\n+\tif b.externalReviewStage() {\n+\t\treturn \"external review cannot be resumed\"\n+\t}\n+\treturn \"\"\n }\n"
+        }
+      }
+    }
+  ]
+}

@@ -205,21 +205,29 @@ func CheckpointBuilderRefusal(path string) (string, error) {
 		return "", err
 	}
 	var doc struct {
-		State struct {
-			Executor     *ExecutorState
-			Continuation struct{ Stage string }
-		}
+		State State `json:"state"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return "", err
 	}
-	if doc.State.Executor == nil || doc.State.Executor.Name == "" || doc.State.Continuation.Stage == "" {
+	if doc.State.Continuation.Stage == "" || (doc.State.Executor != nil && doc.State.Executor.Name == "") {
 		return "", fmt.Errorf("missing builder executor or continuation stage")
 	}
-	var b Attempt
-	b.Executor = doc.State.Executor
-	b.Continuation.Stage = doc.State.Continuation.Stage
-	return b.builderResumeRefusal(), nil
+	b := Attempt{State: doc.State}
+	if why := b.builderResumeRefusal(); why != "" {
+		return why, nil
+	}
+	if b.externalReviewStage() {
+		intent, err := stateIntent(&b.State)
+		if err != nil {
+			return "", err
+		}
+		b.model = intent.Model
+		if why := b.externalReviewRefusal(); why != "" {
+			return why, nil
+		}
+	}
+	return "", nil
 }
 
 // update publishes the record after a change of phase or outcome (an empty argument keeps
@@ -270,7 +278,7 @@ func (f *localFacts) update(b *Attempt, phase, outcome string) error {
 		status = "unsupported"
 	case outcome == "":
 		status = "requires_validation"
-	case b.builderResumeRefusal() != "":
+	case b.builderResumeRefusal() != "" || b.externalReviewRefusal() != "":
 		status = "unsupported"
 	default:
 		status = "potentially_available"

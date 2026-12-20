@@ -434,7 +434,7 @@ func nonNilString(s *string) any {
 
 // externalReviewStage is whether the checkpoint is a review stage of an external reviewer.
 func (b *Attempt) externalReviewStage() bool {
-	return b.Config.Models["review"].External() &&
+	return b.Config != nil && b.Config.Models["review"].External() &&
 		slices.Contains([]string{StageReview, StageReviewVerify, StageReviewRetry}, b.Continuation.Stage)
 }
 
