@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-executor/core"
@@ -170,7 +171,14 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, b
 		Requester: attemptRequester{b, role},
 		Hooks:     hooks,
 		Goal: func(ctx context.Context) ([]string, error) {
-			return b.runGoal(ctx, base())
+			started, passBefore, n := b.recRoundStart, b.Pass, b.recRounds+1
+			b.roundDone = func() {
+				b.recordRound(n, started, passBefore, b.recFeedback)
+				b.recRounds, b.recFeedback, b.recRoundStart = n, "", time.Now()
+			}
+			list, err := b.runGoal(ctx, base())
+			b.finishRound()
+			return list, err
 		},
 		Tree: func(ctx context.Context) (string, error) {
 			return snapshotTree(b.checkRepo(), b.Start, b.Excluded)

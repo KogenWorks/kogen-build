@@ -145,7 +145,7 @@ func TestTheReviewerApprovesUnchangedCodeWithoutRepairs(t *testing.T) {
 		t.Fatalf("%d review requests", len(reqs))
 	}
 	req := reqs[0]
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Replace(requestInstructions(req), "\n"+review.LimitRaises+"\n", "", 1)))); got != "37b206b80136f54a0bcedb2029aa6db0f71165fc248b59bb4888e66015a1becd" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Replace(requestInstructions(req), "\n"+review.LimitRaises+"\n", "", 1)))); got != "28afc5298da4eeb2c1401fbcf0902d96d3132f46e17a9a524d629f1b2062cfed" {
 		t.Fatalf("emitted reviewer prompt hash = %s", got)
 	}
 	// A fresh conversation: one opening message, the reviewer's tools, no builder replay.

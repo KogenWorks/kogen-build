@@ -138,7 +138,7 @@ func TestConfigJSONIsTheCheckpointFormat(t *testing.T) {
 		"Setup":      `["s"]`,
 		"Fix":        `["f"]`,
 		"Checks":     `[{"Name":"unit","Run":"u"}]`,
-		"Acceptance": `{"Run":"r","StepsDir":"features/steps"}`,
+		"Acceptance": `{"Run":"r","StepsDir":"features/steps","Timeout":0,"TimeoutExplicit":false}`,
 		"Protect":    `["p"]`,
 		"Models": `{"build":{"Provider":"anthropic","Model":"m","Effort":"high"},` +
 			`"review":{"Provider":"","Model":"r","Effort":"low","Executor":"claude-code"}}`,

@@ -24,6 +24,8 @@ type Outcome struct {
 }
 
 type Deps struct {
+	// KogenVersion is the version of the calling program, recorded in the run record.
+	KogenVersion string
 	// Outcome, when non-nil, receives evidence from this invocation.
 	Outcome *Outcome
 	// shellAfter is a test seam that production leaves nil. It is passed as the native tools'

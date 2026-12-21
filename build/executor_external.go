@@ -86,7 +86,7 @@ func selectReviewer(d Deps, role project.Role) (Reviewer, error) {
 	if max == 0 {
 		max = defaultExternalRounds
 	}
-	return delegate{review.NewExternal(ex, desc, max)}, nil
+	return delegate{reviewer: review.NewExternal(ex, desc, max), exec: executorIdentity{Name: desc.Name, Version: desc.Version}}, nil
 }
 
 // task is the Build's task for an executor: the brief, the constraints Kogen keeps (the

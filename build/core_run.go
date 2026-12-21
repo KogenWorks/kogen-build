@@ -25,6 +25,7 @@ type Run struct {
 
 	mu     sync.Mutex
 	logErr error
+	rec    *runRecorder // the run record, once opened
 }
 
 // isoTime is the timestamp format of run records: UTC with microseconds.
@@ -84,6 +85,7 @@ func (r *Run) Event(event map[string]any) {
 	if err != nil && r.logErr == nil {
 		r.logErr = fmt.Errorf("run log %s: %w", r.LogPath, err)
 	}
+	r.rec.observe(event)
 }
 
 // Log implements verify.Logger.
@@ -115,7 +117,13 @@ func (r *Run) Write(name string, data any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(r.Dir, name), append(b, '\n'), 0o666)
+	if err := os.WriteFile(filepath.Join(r.Dir, name), append(b, '\n'), 0o666); err != nil {
+		return err
+	}
+	if m, ok := data.(map[string]any); ok && name == "result.json" && r.rec != nil && r.rec.result != nil {
+		r.rec.result(m)
+	}
+	return nil
 }
 
 // PublishCheckpoint publishes a complete checkpoint by same-directory atomic rename: a

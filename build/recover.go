@@ -18,6 +18,7 @@ import (
 	"github.com/KogenAI/kogen-coordinator/durable"
 	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-coordinator/record"
 	"github.com/KogenAI/kogen-loop/sys"
 )
 
@@ -34,6 +35,8 @@ type RecoverInput struct {
 	ID      string
 	// Output is the new directory, absolute.
 	Output string
+	// KogenVersion is the version of the calling program, recorded in the run record.
+	KogenVersion string
 }
 
 const recoveryHandoffLimit = 262_144
@@ -89,8 +92,10 @@ func Recover(_ context.Context, s *sys.Session, in RecoverInput) (int, error) {
 		return 0, err
 	}
 	defer lock.Release()
-	rc := &recovery{s: s, repo: repo, root: repo.Dir, id: in.ID, output: filepath.Clean(in.Output)}
-	if err := rc.run(); err != nil {
+	rc := &recovery{s: s, repo: repo, root: repo.Dir, id: in.ID, output: filepath.Clean(in.Output), version: in.KogenVersion}
+	runErr := rc.run()
+	rc.closeRecord(runErr)
+	if err := runErr; err != nil {
 		var e *sys.Error
 		switch {
 		case errors.As(err, &e) && (e.Reason == "recovery_refused" || e.Reason == "recovery_unsupported"):
@@ -113,6 +118,9 @@ type recovery struct {
 	root   string
 	id     string
 	output string
+
+	version string
+	rec     *Run // carries the run record, which uses the existing Build's id
 
 	b      *State
 	doc    Checkpoint
@@ -195,6 +203,7 @@ func (r *recovery) run() error {
 	}
 	b, doc := loaded.State, loaded.Doc
 	r.b, r.doc = b, doc
+	r.openRecord()
 
 	identity, err := fileIdentity(root)
 	if err != nil {
@@ -941,4 +950,35 @@ func (r *recovery) replace(p string, side *rawSide) error {
 		perm = 0o755
 	}
 	return os.Chmod(path, perm)
+}
+
+// openRecord opens the run record of a recovery: command resume, the existing Build's id
+// and lineage.
+func (r *recovery) openRecord() {
+	o := recordOpen{Command: "resume", Intent: r.b.Slug, Version: r.version, Head: r.b.Start, Config: r.b.Config}
+	if r.b.Parent != nil {
+		o.Parent = *r.b.Parent
+	}
+	if r.b.RootRun != nil {
+		o.Root = *r.b.RootRun
+	}
+	r.rec = &Run{ID: r.id}
+	r.rec.openRecord(r.root, o)
+}
+
+// closeRecord ends the recovery's run record with its outcome.
+func (r *recovery) closeRecord(err error) {
+	rr := r.rec.recorder()
+	if rr == nil {
+		return
+	}
+	out := record.Outcome{Outcome: "recovered"}
+	if err != nil {
+		out = record.Outcome{Outcome: "refused", FailedStage: "recover", FirstError: err.Error()}
+		var e *sys.Error
+		if errors.As(err, &e) {
+			out.ErrorClass = e.Class + "/" + e.Reason
+		}
+	}
+	_ = rr.w.Close(out)
 }

@@ -93,6 +93,14 @@ type Attempt struct {
 	// studio is the snapshot a fresh Build loaded, or a resumed Build recovered from the cache
 	// that matches its State.StudioRules receipt (nil when the project is not configured).
 	studio *studioSnapshot
+	// roundDone records the builder round in progress in the run record; the ending that
+	// closes the record runs it first (runrecord.go).
+	roundDone func()
+	// The native builder's record rounds are its goal iterations: the number completed, the
+	// feedback its current round received and when the round began.
+	recRounds     int
+	recFeedback   string
+	recRoundStart time.Time
 }
 
 // noRunNotice follows a refusal that happened before any run was created (stdout, indented
@@ -431,6 +439,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	}
 	b.captureApproved()
 	*out = b
+	b.openRecord("build", "", "", in.Deps.KogenVersion)
 	run.Event(map[string]any{"event": "start", "slug": slug, "start_head": start, "approved": approval.SHA256})
 	run.Event(agent.BudgetEvent(in.Deps.Client))
 	if err := b.Save(b.Continuation); err != nil {
@@ -760,6 +769,9 @@ func (b *Attempt) Request(ctx context.Context, sp RequestSpec) (*provider.Respon
 	candidate, err := b.save(cont, "")
 	if err != nil {
 		return nil, nil, err
+	}
+	if sp.Owner == "build" && b.recRounds > 0 && b.recFeedback == "" {
+		b.recFeedback = recordedUserText(sp.Input)
 	}
 	t0 := time.Now()
 	b.s.Progress(fmt.Sprintf("kogen: %s request %s/%s", sp.Owner, sp.Role.Model, sp.Role.Effort))

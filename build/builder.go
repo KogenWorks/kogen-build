@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-coordinator/route"
@@ -144,6 +145,8 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.
 			b.s.Progress(fmt.Sprintf("kogen: building (round %d)", b.Round))
 		}
 		previous := b.Continuation
+		roundStarted, passBefore := time.Now(), b.Pass
+		b.Run.recorder().markTurn()
 		if b.ext != nil {
 			if err := b.Save(Continuation{Stage: StageTool, Owner: "build"}); err != nil {
 				return err
@@ -157,6 +160,7 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.
 		res, err := b.runRound(ctx, sess, in)
 		if err != nil {
 			if e, ok := sys.AsError(err); ok && e.Class == "executor" && e.Reason == executor.ReasonUsageLimit && b.ext != nil {
+				b.Run.recorder().limitWait()
 				if saveErr := b.Save(Continuation{Stage: StageUsageLimit, Feedback: in.Feedback}); saveErr != nil {
 					return saveErr
 				}
@@ -178,7 +182,11 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.
 				return err
 			}
 		}
+		if b.ext != nil {
+			b.roundDone = func() { b.recordRound(b.Round, roundStarted, passBefore, in.Feedback) }
+		}
 		feedback, landed, err := b.roundEnd(ctx)
+		b.finishRound()
 		if err != nil || landed {
 			return err
 		}

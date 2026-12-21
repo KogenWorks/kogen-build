@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/KogenAI/kogen-build/build"
@@ -159,7 +160,7 @@ func run() int {
 		return r.ExitCode
 	}
 	out := build.Outcome{}
-	deps := build.Deps{Client: provider.NewClient("kogen-build"), Tools: verify.Tools{Node: os.Getenv("KOGEN_NODE"), Quint: os.Getenv("KOGEN_QUINT"), Cucumber: os.Getenv("KOGEN_CUCUMBER")}, Outcome: &out}
+	deps := build.Deps{Client: provider.NewClient("kogen-build"), Tools: verify.Tools{Node: os.Getenv("KOGEN_NODE"), Quint: os.Getenv("KOGEN_QUINT"), Cucumber: os.Getenv("KOGEN_CUCUMBER")}, Outcome: &out, KogenVersion: kogenVersion()}
 	var err error
 	if mode == "build" {
 		r.ExitCode, err = build.Build(s.Context(), s, build.Input{Deps: deps, Project: *project, Slug: *slug})
@@ -232,4 +233,12 @@ func observedTree(repo *git.Repo) string {
 	}
 	tree, _ := repo.OKEnv(env, "write-tree")
 	return strings.TrimSpace(tree)
+}
+
+// kogenVersion is the version of this program's module, as the Go toolchain recorded it.
+func kogenVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "devel"
 }

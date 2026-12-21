@@ -26,10 +26,13 @@ import (
 // package through delegate.
 
 // delegate is a kogen-review reviewer as the Build's Reviewer.
-type delegate struct{ reviewer review.Reviewer }
+type delegate struct {
+	reviewer review.Reviewer
+	exec     executorIdentity
+}
 
 // nativeReviewer is the independent review and repair of chapter 06 (kogen-review's review).
-func nativeReviewer() Reviewer { return delegate{review.Independent{}} }
+func nativeReviewer() Reviewer { return delegate{reviewer: review.Independent{}} }
 
 // Review numbers a new review of pass and runs it.
 func (d delegate) Review(ctx context.Context, b *Attempt, pass verify.Pass) (Approved, error) {
@@ -182,6 +185,7 @@ func (e reviewEnv) Boundary(input []any, done *review.Done) error {
 	c := Continuation{Stage: StageTool, Owner: "review", Input: input}
 	if done != nil {
 		c.Completed = &Completed{Call: done.Call, Result: done.Result}
+		e.b.Run.recorder().reviewToolEnded(e.b.Review, done.Call, done.Result)
 	}
 	return e.b.Save(c)
 }

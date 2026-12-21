@@ -487,6 +487,8 @@ func startResumedRun(s *sys.Session, in ResumeInput, repo *git.Repo, evidence re
 	b.Run, b.Parent, b.RootRun = run, &id, &root0
 	b.AttemptUsage = core.ZeroTokens()
 	*out = b
+	b.openRecord("resume", id, root0, in.Deps.KogenVersion)
+	run.rec.parkedWait(root, id)
 	s.Puts(fmt.Sprintf("resuming Build %s as %s (root %s)", id, run.ID, root0))
 	event := map[string]any{"event": "resume", "parent": id, "root": root0}
 	if refreshed {

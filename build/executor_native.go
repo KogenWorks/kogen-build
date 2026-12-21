@@ -2,7 +2,6 @@ package build
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -154,7 +153,11 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 			if err := project.ValidateSource(b.SourceProvenance); err != nil {
 				return err
 			}
-			return b.Save(Continuation{Stage: StageTool, Owner: "build", Input: input})
+			if err := b.Save(Continuation{Stage: StageTool, Owner: "build", Input: input}); err != nil {
+				return err
+			}
+			b.Run.recorder().toolStarted(call)
+			return nil
 		},
 		HandleCall: func(ctx context.Context, call tools.Call) (loop.Handled, error) {
 			if call.Name == "shell" {
@@ -207,27 +210,16 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 			if call.Name == "write_file" || call.Name == "replace_text" {
 				b.noEdit.wrote = true
 			}
+			status := nativeToolStatus(call.Name, out.Text)
+			failed := status != "ok"
 			if !terminal {
 				path, _ := call.Args()["path"].(string)
-				failed := strings.HasPrefix(out.Text, "error:") || strings.HasPrefix(out.Text, "refused:")
-				if call.Name == "shell" {
-					if strings.HasPrefix(out.Text, "exit status: ") {
-						failed = !strings.HasPrefix(out.Text, "exit status: 0\n")
-					} else {
-						var envelope struct {
-							Status     string `json:"status"`
-							ExitStatus int    `json:"exit_status"`
-						}
-						if json.Unmarshal([]byte(out.Text), &envelope) == nil && envelope.Status == "completed" {
-							failed = envelope.ExitStatus != 0
-						}
-					}
-				}
 				b.toolProgress(call.Name, path, failed)
 				if event := tools.ReadEvent(call, out, "build"); event != nil {
 					b.Run.Event(event)
 				}
 			}
+			b.Run.recorder().toolEnded("build", b.recRoundNo(), call, status)
 			var result any = "finish"
 			if !terminal {
 				result = out.Value()

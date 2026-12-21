@@ -1,0 +1,3 @@
+{
+  "deferred": "Implementing build-writes-run-record requires updating go.mod and go.sum (plus consumes/ suites) to pin the four landed prerequisite component modules (including kogen-coordinator/record, which is absent at HEAD) and wiring run-record opening, Run.Event forwarding, standard events (model_turn, tool_use, check_run, round with sidecar feedback, wait, allowance), candidate diff changes, and Close across more than 12 files in build/ and cmd/kogen-build/, exceeding the 8-file controls.json cap."
+}

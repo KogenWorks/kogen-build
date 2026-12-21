@@ -1,0 +1,312 @@
+package build
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+)
+
+type runRecordCaseReport struct {
+	Root         string           `json:"root"`
+	BuildID      string           `json:"build_id"`
+	Exit         int              `json:"exit"`
+	Error        string           `json:"error"`
+	Stdout       string           `json:"stdout"`
+	Result       map[string]any   `json:"result"`
+	RecordPath   string           `json:"record_path"`
+	RecordExists bool             `json:"record_exists"`
+	Lines        []map[string]any `json:"lines"`
+}
+
+type checkReuseWitnessReport struct {
+	First  runRecordCaseReport `json:"first"`
+	Second runRecordCaseReport `json:"second"`
+}
+
+type feedbackWitnessReport struct {
+	runRecordCaseReport
+	FeedbackPath        string   `json:"feedback_path"`
+	FeedbackFileExists  bool     `json:"feedback_file_exists"`
+	FeedbackText        string   `json:"feedback_text"`
+	RecordedSHA256      string   `json:"recorded_sha256"`
+	ActualSHA256        string   `json:"actual_sha256"`
+	SecondRequestInputs []string `json:"second_request_inputs"`
+}
+
+type resumeWitnessReport struct {
+	runRecordCaseReport
+	StoppedID    string `json:"stopped_id"`
+	ResumedID    string `json:"resumed_id"`
+	ResumeExit   int    `json:"resume_exit"`
+	ResumeError  string `json:"resume_error"`
+	ResumeStdout string `json:"resume_stdout"`
+}
+
+func witnessSSEWithUsage(input, cached, output, reasoning int, items ...map[string]any) handler {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Request-Id", "req-fixture")
+		for i, it := range items {
+			io.WriteString(w, "data: "+jsonText(map[string]any{"type": "response.output_item.done", "output_index": i, "item": it})+"\n\n")
+		}
+		io.WriteString(w, "data: "+jsonText(map[string]any{"type": "response.completed", "response": map[string]any{"usage": map[string]any{
+			"input_tokens":         input,
+			"input_tokens_details": map[string]any{"cached_tokens": cached},
+			"output_tokens":        output,
+			"output_tokens_details": map[string]any{
+				"reasoning_tokens": reasoning,
+			},
+		}}})+"\n\n")
+	}
+}
+
+func witnessProse(text string) handler {
+	return witnessSSEWithUsage(10, 0, 5, 0, map[string]any{
+		"type":    "message",
+		"role":    "assistant",
+		"content": []any{map[string]any{"type": "output_text", "text": text}},
+	})
+}
+
+func readRunRecordReport(e *env, id string, a *attempt) runRecordCaseReport {
+	rel := filepath.Join(".kogen", "local", "records", id+".ndjson")
+	full := filepath.Join(e.root, rel)
+	rep := runRecordCaseReport{
+		Root:       e.root,
+		BuildID:    id,
+		Exit:       a.exit,
+		Stdout:     a.out.String(),
+		RecordPath: rel,
+	}
+	if a.err != nil {
+		rep.Error = a.err.Error()
+	}
+	if _, err := os.Stat(e.runPath(id, "result.json")); err == nil {
+		rep.Result = e.result(id)
+	}
+	raw, err := os.ReadFile(full)
+	if err != nil {
+		return rep
+	}
+	rep.RecordExists = true
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			e.t.Fatalf("parse %s line %q: %v", full, line, err)
+		}
+		rep.Lines = append(rep.Lines, m)
+	}
+	return rep
+}
+
+func findNewRunID(before, after []string) string {
+	seen := map[string]bool{}
+	for _, id := range before {
+		seen[id] = true
+	}
+	for _, id := range after {
+		if !seen[id] {
+			return id
+		}
+	}
+	return ""
+}
+
+func extractFeedbackMeta(lines []map[string]any) (filePath, recordedSHA string) {
+	var rounds []map[string]any
+	for _, ev := range lines {
+		if ev["event"] == "round" {
+			rounds = append(rounds, ev)
+		}
+	}
+	var round2 map[string]any
+	for _, ev := range rounds {
+		if n, ok := ev["n"].(float64); ok && int(n) == 2 {
+			round2 = ev
+			break
+		}
+	}
+	if round2 == nil && len(rounds) >= 2 {
+		round2 = rounds[1]
+	}
+	if round2 == nil {
+		return "", ""
+	}
+	switch fb := round2["feedback"].(type) {
+	case map[string]any:
+		if p, ok := fb["file"].(string); ok && p != "" {
+			filePath = p
+		} else if p, ok := fb["path"].(string); ok && p != "" {
+			filePath = p
+		}
+		if s, ok := fb["sha256"].(string); ok {
+			recordedSHA = s
+		}
+	case string:
+		filePath = fb
+		if s, ok := round2["feedback_sha256"].(string); ok {
+			recordedSHA = s
+		} else if s, ok := round2["sha256"].(string); ok {
+			recordedSHA = s
+		}
+	}
+	return filePath, recordedSHA
+}
+
+func extractRequestInputTexts(req map[string]any) []string {
+	var out []string
+	items, _ := req["input"].([]any)
+	for _, raw := range items {
+		m, _ := raw.(map[string]any)
+		if m == nil {
+			continue
+		}
+		if text, ok := m["content"].(string); ok {
+			out = append(out, text)
+		}
+		if text, ok := m["output"].(string); ok {
+			out = append(out, text)
+		}
+		if blocks, ok := m["content"].([]any); ok {
+			for _, b := range blocks {
+				bm, _ := b.(map[string]any)
+				if bm != nil {
+					if text, ok := bm["text"].(string); ok {
+						out = append(out, text)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func TestBuildRunRecordWitness(t *testing.T) {
+	caseName := os.Getenv("RUN_RECORD_WITNESS_CASE")
+	outPath := os.Getenv("RUN_RECORD_WITNESS_OUT")
+	if caseName == "" || outPath == "" {
+		t.Skip("witness env not set")
+	}
+
+	var payload any
+	switch caseName {
+	case "landed-one-round":
+		e := newEnv(t)
+		e.prov.then(witnessSSEWithUsage(120, 40, 30, 10,
+			e.prov.call("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+		))
+		a := e.build()
+		id := e.onlyRun()
+		payload = readRunRecordReport(e, id, a)
+
+	case "tool-use-status":
+		e := newEnv(t)
+		e.prov.then(e.prov.calls(
+			"read_file", map[string]any{"path": "no-such-file.txt"},
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+		))
+		a := e.build()
+		id := e.onlyRun()
+		payload = readRunRecordReport(e, id, a)
+
+	case "check-run-and-reuse":
+		e := newEnv(t, func(c *project.Config) {
+			c.Checks = []project.Check{{Name: "lint", Run: "grep -q fixed app.txt"}}
+		})
+		e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "fixed\n"}))
+		a1 := e.build()
+		id1 := e.onlyRun()
+		first := readRunRecordReport(e, id1, a1)
+
+		e.approve()
+		e.prov.replace(witnessProse("done"))
+		before := e.runIDs()
+		a2 := e.build()
+		id2 := findNewRunID(before, e.runIDs())
+		second := readRunRecordReport(e, id2, a2)
+		payload = checkReuseWitnessReport{First: first, Second: second}
+
+	case "round-two-feedback":
+		e := newEnv(t, func(c *project.Config) {
+			c.Checks = []project.Check{{Name: "lint", Run: "grep -q fixed app.txt"}}
+		})
+		e.prov.then(
+			e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "still-broken\n"}),
+			e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "fixed\n"}),
+		)
+		a := e.build()
+		id := e.onlyRun()
+		base := readRunRecordReport(e, id, a)
+		fbPath, recSHA := extractFeedbackMeta(base.Lines)
+		rep := feedbackWitnessReport{
+			runRecordCaseReport: base,
+			FeedbackPath:        fbPath,
+			RecordedSHA256:      recSHA,
+		}
+		if fbPath != "" {
+			full := filepath.Join(e.root, filepath.FromSlash(fbPath))
+			if data, err := os.ReadFile(full); err == nil {
+				rep.FeedbackFileExists = true
+				rep.FeedbackText = string(data)
+				sum := sha256.Sum256(data)
+				rep.ActualSHA256 = hex.EncodeToString(sum[:])
+			}
+		}
+		if reqs := e.prov.requests(); len(reqs) >= 2 {
+			rep.SecondRequestInputs = extractRequestInputTexts(reqs[1])
+		}
+		payload = rep
+
+	case "stopped-build":
+		e := newEnv(t)
+		e.prov.then(failure(400, "invalid_request_error", "scripted failure in "+e.root+"\nsecond line detail"))
+		a := e.build()
+		id := e.onlyRun()
+		payload = readRunRecordReport(e, id, a)
+
+	case "resume-parked":
+		e := newEnv(t)
+		e.prov.then(failure(400, "invalid_request_error", "temporary stop"))
+		_ = e.build()
+		stoppedID := e.onlyRun()
+
+		e.prov.replace(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+		before := e.runIDs()
+		a2 := e.resume(stoppedID)
+		resumedID := findNewRunID(before, e.runIDs())
+		base := readRunRecordReport(e, resumedID, a2)
+		rep := resumeWitnessReport{
+			runRecordCaseReport: base,
+			StoppedID:           stoppedID,
+			ResumedID:           resumedID,
+			ResumeExit:          a2.exit,
+			ResumeStdout:        a2.out.String(),
+		}
+		if a2.err != nil {
+			rep.ResumeError = a2.err.Error()
+		}
+		payload = rep
+
+	default:
+		t.Fatalf("unknown RUN_RECORD_WITNESS_CASE: %q", caseName)
+	}
+
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
