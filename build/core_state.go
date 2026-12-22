@@ -159,6 +159,9 @@ type State struct {
 	// verdict for one exact green tree, and whether an automatic fresh review of that tree was
 	// started. Absent until a review ends invalid, so other checkpoints keep their bytes.
 	ReviewRetry *ReviewRetry `json:"review_retry,omitempty"`
+	// DesignComparisons counts the green trees sent back to the builder for the comparison with
+	// the approved pictures; absent until the first.
+	DesignComparisons int `json:"design_comparisons,omitempty"`
 	// CheckBaseline is the result of every configured check, in configured order, on the
 	// unchanged tree before the builder edited anything (AUT-5): diagnostic evidence kept
 	// through every checkpoint, never a waiver. Absent for a Build that collected none.

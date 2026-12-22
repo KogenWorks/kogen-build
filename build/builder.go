@@ -499,10 +499,11 @@ func withNotice(notice, feedback string) string {
 // verifyAndReview is the whole-Intent pass, review and commit, routed by kogen-coordinator's
 // route (steps). A builder pass (after a builder round) is also checked for a repeated host or
 // base failure; a pass that only restarts verification after a drifted review is not. Red
-// feedback that goes back to the builder ends with the finish reminder.
+// feedback that goes back to the builder ends with the finish reminder; a request for the
+// design comparison goes back as it is.
 func (b *Attempt) verifyAndReview(ctx context.Context, builderPass bool) (string, bool, error) {
 	feedback, landed, err := route.Cycle(ctx, steps{b}, builderPass)
-	if err != nil || landed {
+	if err != nil || landed || b.design != nil {
 		return feedback, landed, err
 	}
 	reminder := finishReminder

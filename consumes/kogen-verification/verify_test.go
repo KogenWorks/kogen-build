@@ -1,7 +1,10 @@
 package consumes
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,6 +156,48 @@ func TestVerifyGreenPass(t *testing.T) {
 	}
 	if got, want := pass.ChecksLine(), "acceptance 2/2, model not applicable, build passed, tools passed"; got != want {
 		t.Errorf("verify.Pass.ChecksLine = %q, want %q", got, want)
+	}
+}
+
+// TestVerifyKeepsCaptures is what build's design comparison relies on: a PNG the acceptance
+// command leaves in KOGEN_CAPTURE_DIR is named in the pass under its file name, at an absolute
+// path in the run folder that outlives the pass.
+func TestVerifyKeepsCaptures(t *testing.T) {
+	p := newProj(t)
+	s, _ := p.session()
+	var shot bytes.Buffer
+	if err := png.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(p.aux, "a.png")
+	if err := os.WriteFile(source, shot.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.cfg.Acceptance.Run = "cp " + quote(source) + ` "$KOGEN_CAPTURE_DIR"/ && ` + p.cfg.Acceptance.Run
+	runDir := realTempDir(t)
+	in := p.input(1)
+	in.RunDir = runDir
+
+	pass, err := verify.Verify(context.Background(), s, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pass.Green || pass.Acceptance == nil || pass.Acceptance.Captures == nil {
+		t.Fatalf("verify.Acceptance.Captures: green=%v acceptance=%+v, want the captures of a green pass", pass.Green, pass.Acceptance)
+	}
+	var _ *verify.AcceptanceCaptures = pass.Acceptance.Captures
+	var _ []verify.KeptCapture = pass.Acceptance.Captures.Kept
+	kept := pass.Acceptance.Captures.Kept
+	if len(kept) != 1 {
+		t.Fatalf("verify.AcceptanceCaptures.Kept = %+v, want one capture", kept)
+	}
+	var _ string = kept[0].Name
+	var _ string = kept[0].Path
+	if kept[0].Name != "a.png" || !filepath.IsAbs(kept[0].Path) || !strings.HasPrefix(kept[0].Path, runDir+string(filepath.Separator)) {
+		t.Errorf("verify.KeptCapture: name %q path %q, want a.png inside %s", kept[0].Name, kept[0].Path, runDir)
+	}
+	if got, err := os.ReadFile(kept[0].Path); err != nil || !bytes.Equal(got, shot.Bytes()) {
+		t.Errorf("verify.KeptCapture.Path: got %d bytes (%v), want the %d bytes of the capture", len(got), err, shot.Len())
 	}
 }
 

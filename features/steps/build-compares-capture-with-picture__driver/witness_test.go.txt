@@ -1,0 +1,210 @@
+package build
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+// The witness runs one Build with a scripted external builder and a scripted reviewer over the
+// plan in COMPARE_PLAN and writes what it saw to COMPARE_REPORT. The step file judges it.
+
+type comparePlan struct {
+	Images    bool // the builder's executor declares images for the build role
+	MaxRounds int  // 0: no round limit
+	Drift     bool // the first review leaves app.txt changed
+	Entries   []struct{ File, Capture string }
+	Captures  []string // what the acceptance command leaves in KOGEN_CAPTURE_DIR
+	Rounds    []struct {
+		Edit  string // new content of app.txt ("": no edit)
+		Opens []struct{ Kind, Name, Via, Fault string }
+	}
+}
+
+type compareRound struct {
+	Feedback string            `json:"feedback"`
+	Reviews  int               `json:"reviews"` // reviews started before the round
+	Captures map[string]string `json:"captures"`
+}
+
+// compareExecutor is the fake executor whose rounds report tool events of their own.
+type compareExecutor struct {
+	*fakeExecutor
+	emit executor.Sink
+}
+
+func (x *compareExecutor) Start(ctx context.Context, t executor.Task, emit executor.Sink) (executor.Session, error) {
+	x.emit = emit
+	return x.fakeExecutor.Start(ctx, t, emit)
+}
+
+type compareReviewer struct {
+	approveWithoutReview
+	n     *int
+	drift func()
+}
+
+func (r compareReviewer) Review(ctx context.Context, b *Attempt, pass verify.Pass) (Approved, error) {
+	*r.n++
+	approved, err := r.approveWithoutReview.Review(ctx, b, pass)
+	if *r.n == 1 && r.drift != nil {
+		r.drift()
+	}
+	return approved, err
+}
+
+func comparePNG(t *testing.T, shade uint8) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{shade, 1, 2, 255})
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestBuildComparesCaptureWithPictureWitness(t *testing.T) {
+	var plan comparePlan
+	if err := json.Unmarshal([]byte(os.Getenv("COMPARE_PLAN")), &plan); err != nil {
+		t.Fatal(err)
+	}
+	mkdir := func(dir string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var shots string
+	e := newEnv(t, func(cfg *project.Config) {
+		aux := filepath.Dir(cfg.Acceptance.Run)
+		shots = filepath.Join(aux, "shots")
+		script := filepath.Join(aux, "capture.sh")
+		writeFile(t, script, "#!/bin/sh\nif [ -n \"$KOGEN_CAPTURE_DIR\" ]; then cp '"+shots+"'/*.png \"$KOGEN_CAPTURE_DIR\"/ || exit 9; fi\nexec '"+cfg.Acceptance.Run+"'\n", 0o755)
+		cfg.Acceptance.Run = script
+	})
+	mkdir(shots)
+	own := filepath.Join(e.root, ".kogen/local/own")
+	mkdir(own)
+	for i, name := range plan.Captures {
+		writeFile(t, filepath.Join(shots, name), string(comparePNG(t, uint8(10+i))), 0o644)
+		writeFile(t, filepath.Join(own, name), string(comparePNG(t, uint8(10+i))), 0o644)
+	}
+	cited := filepath.Join(e.root, ".kogen/local/knowledge/cited")
+	mkdir(cited)
+	pictures := map[string]string{}
+	var entries []map[string]string
+	for i, entry := range plan.Entries {
+		data := comparePNG(t, uint8(100+i))
+		sum := sha256.Sum256(data)
+		pictures[entry.File] = filepath.Join(cited, entry.File)
+		writeFile(t, pictures[entry.File], string(data), 0o644)
+		entries = append(entries, map[string]string{"file": entry.File, "sha256": hex.EncodeToString(sum[:]), "governs": "The whole screen.", "capture": entry.Capture})
+	}
+	block, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := e.read(project.IntentMDPath(testSlug))
+	e.write(project.IntentMDPath(testSlug), strings.Replace(intent, "## Tests\n", "```kogen-design-reference\n"+string(block)+"\n```\n\n## Tests\n", 1))
+	e.useExecutor("")
+
+	reviews := 0
+	seen, captures := map[string]bool{}, map[string]string{}
+	rounds := []compareRound{}
+	x := &compareExecutor{}
+	x.fakeExecutor = newFakeExecutor(t, func(n int, ctx context.Context, root string, in executor.Input) (executor.RoundResult, error) {
+		// The kept captures of the latest pass, found on disk and not in the Build's feedback.
+		found, _ := filepath.Glob(filepath.Join(root, ".kogen/local/runs/*/captures-*/*.png"))
+		for _, path := range found {
+			if !seen[path] {
+				seen[path], captures[filepath.Base(path)] = true, path
+			}
+		}
+		now := map[string]string{}
+		for name, path := range captures {
+			now[name] = path
+		}
+		rounds = append(rounds, compareRound{Feedback: in.Feedback, Reviews: reviews, Captures: now})
+		result := executor.RoundResult{Ending: executor.EndFinish, Claim: "exact parity with the target"}
+		if n > len(plan.Rounds) {
+			return result, nil
+		}
+		for i, open := range plan.Rounds[n-1].Opens {
+			path := pictures[open.Name]
+			if open.Kind == "capture" {
+				if path = captures[open.Name]; path == "" {
+					path = filepath.Join(own, open.Name)
+				}
+			}
+			switch open.Via {
+			case "relative path":
+				rel, err := filepath.Rel(root, path)
+				if err != nil {
+					t.Error(err)
+				}
+				path = rel
+			case "symbolic link":
+				link := filepath.Join(own, "link-"+itoa(n)+"-"+itoa(i)+".png")
+				if err := os.Symlink(path, link); err != nil {
+					t.Error(err)
+				}
+				path = link
+			}
+			event := map[string]any{"event": "executor_tool", "round": n, "name": "Read", "tool_use_id": "toolu_" + itoa(n) + "_" + itoa(i),
+				"denied": open.Fault == "denied", "arguments": map[string]any{"file_path": path}, "result_error": open.Fault == "failed"}
+			if open.Fault == "unanswered" {
+				delete(event, "result_error")
+				event["unanswered"] = true
+			}
+			x.emit(event)
+		}
+		if text := plan.Rounds[n-1].Edit; text != "" {
+			if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte(text+"\n"), 0o644); err != nil {
+				return executor.RoundResult{}, err
+			}
+			x.emit(map[string]any{"event": "executor_tool", "round": n, "name": "Write", "denied": false, "result_error": false, "arguments": map[string]any{"file_path": filepath.Join(root, "app.txt")}})
+		}
+		return result, nil
+	})
+	x.desc.Capabilities.Images = plan.Images
+	x.desc.Capabilities.MaxRounds = plan.MaxRounds
+	start := e.head()
+	a := e.build(func(in *Input) {
+		in.External = func(project.Role) (executor.Executor, error) { return x, nil }
+		reviewer := compareReviewer{n: &reviews}
+		if plan.Drift {
+			reviewer.drift = func() { e.write("app.txt", "drifted\n") }
+		}
+		in.Reviewer = reviewer
+	})
+	id := e.onlyRun()
+	log := e.events(id)
+	report := map[string]any{
+		"exit": a.exit, "shown": a.shown(), "outcome": e.result(id)["outcome"], "passes": e.result(id)["passes"], "reviews": reviews,
+		"rounds": rounds, "pictures": pictures, "run_dir": filepath.Dir(e.runPath(id, "log.jsonl")), "app": strings.TrimSpace(e.read("app.txt")),
+		"commits": e.gitOut("rev-list", "--count", start+"..HEAD"), "tree": e.gitOut("rev-parse", "HEAD^{tree}"),
+		"events": map[string]any{
+			"design_comparison":       eventsNamed(log, "design_comparison"),
+			"design_comparison_limit": eventsNamed(log, "design_comparison_limit"),
+		},
+	}
+	out, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("COMPARE_REPORT"), out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -67,6 +67,8 @@ type Attempt struct {
 	// noEdit is the evidence for rounds that leave the candidate unchanged (noprogress.go).
 	noEdit  noEditWatch
 	unmoved unmovedWatch
+	// design is the comparison the external builder's next round answers (design_comparison.go).
+	design *designComparison
 	// env is the previous builder pass's environment failures (envfailure.go).
 	env envMemory
 	// invalid is the review that just ended without a valid verdict (review_retry.go).

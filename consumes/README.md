@@ -602,9 +602,11 @@ it (the tests that assert it, and any that only arrange another assertion with i
 
 | Use | Tests |
 | --- | --- |
+| `verify.Acceptance.Captures` | TestVerifyKeepsCaptures |
 | `verify.Acceptance.Output` | TestVerifyFailedAcceptance, TestVerifyGreenPass |
 | `verify.Acceptance.Problems` | TestPassComplete, TestPassFeedbackSections, TestVerifyFailedAcceptance, TestVerifyFailedCheck, TestVerifyGreenPass |
 | `verify.Acceptance.Scenarios` | TestPassChecksLine, TestPassComplete, TestPassValid, TestVerifyFailedAcceptance, TestVerifyGreenPass |
+| `verify.AcceptanceCaptures.Kept` | TestVerifyKeepsCaptures |
 | `verify.Cap` | TestCap |
 | `verify.CommandResult` | TestCommandResultJSON, TestEnvFailure, TestPassChecksLine, TestPassFeedbackSections, TestPassJSON, TestVerifyFailedSetup, TestVerifyGreenPass |
 | `verify.CommandResult.Command` | TestCommandResultJSON, TestPassComplete, TestPassFeedbackSections, TestPassJSON, TestVerifyFailedSetup, TestVerifyGreenPass, TestVerifyStageGate |
@@ -628,6 +630,8 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `verify.Input.Stage` | TestVerifyInputFields, TestVerifyStageGate |
 | `verify.Input.Start` | TestVerifyInputFields |
 | `verify.Input.Tools` | TestFix, TestVerifyGreenPass, TestVerifyInputFields, TestVerifyModelAndMaintainedModels |
+| `verify.KeptCapture.Name` | TestVerifyKeepsCaptures |
+| `verify.KeptCapture.Path` | TestVerifyKeepsCaptures |
 | `verify.MaintainedModelResult.Path` | TestPassFeedbackSections, TestPassJSON, TestVerifyModelAndMaintainedModels |
 | `verify.MaintainedModelResult.Result` | TestPassFeedbackSections, TestPassJSON, TestVerifyModelAndMaintainedModels |
 | `verify.ModelResult.Problems` | TestPassComplete, TestPassFeedbackSections, TestPassJSON, TestVerifyGreenPass, TestVerifyModelAndMaintainedModels |

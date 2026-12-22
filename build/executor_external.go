@@ -143,6 +143,7 @@ func (b *Attempt) startBuilder(ctx context.Context, brief executor.Brief) (execu
 	}
 	sess, err := b.ext.exec.Start(ctx, task, b.markExternalWrites(func(event map[string]any) {
 		b.Run.Event(event)
+		b.noteOpened(event)
 		if event["event"] == "executor_tool" && event["unanswered"] != true {
 			name, _ := event["name"].(string)
 			args, _ := event["arguments"].(map[string]any)
@@ -150,8 +151,7 @@ func (b *Attempt) startBuilder(ctx context.Context, brief executor.Brief) (execu
 			if path == "" {
 				path, _ = args["path"].(string)
 			}
-			failed := event["denied"] == true || event["result_error"] == true || event["rejected_before_hook"] == true
-			b.toolProgress(name, path, failed)
+			b.toolProgress(name, path, toolFailed(event))
 		}
 	}))
 	if err != nil {

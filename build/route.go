@@ -26,13 +26,24 @@ var _ route.Steps[verify.Pass, Approved] = steps{}
 // After a builder round, the affected commands of the checks (project.Check.Affected) run first when the Build
 // has no declared stages: a red affected pass is that feedback and the whole gate does not run; a green one is
 // followed by the whole gate, which stays mandatory before review and commit.
+// A green builder pass with a kept capture of an approved picture goes back to the builder for the comparison
+// before review (design_comparison.go); a round that leaves that tree as it was gets the same pass, and
+// nothing runs again.
 func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool, string, error) {
 	b := s.b
+	// Only the builder round that follows a comparison request answers it.
+	asked := b.design
+	b.design = nil
 	if b.repo.Head() != "" && b.repo.Head() != b.Start {
 		if err := b.rebaseActive(); err != nil {
 			return verify.Pass{}, false, "", err
 		}
 		builderPass = false
+	}
+	if builderPass && asked != nil {
+		if pass, feedback, answered, err := b.answerComparison(asked); err != nil || answered {
+			return pass, err == nil && feedback == "", feedback, err
+		}
 	}
 	if builderPass {
 		pass, feedback, red, err := b.affectedFirst(ctx)
@@ -90,6 +101,11 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 		}
 		b.Repairs++
 		return pass, false, withNotice(editedNotice, b.PassFeedback(pass, "finish")), nil
+	}
+	if builderPass {
+		if feedback := b.askComparison(pass); feedback != "" {
+			return pass, false, feedback, nil
+		}
 	}
 	return pass, true, "", nil
 }
