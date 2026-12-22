@@ -161,8 +161,8 @@ func (b *Attempt) startBuilder(ctx context.Context, brief executor.Brief) (execu
 	if b.Executor == nil {
 		b.Executor = &ExecutorState{
 			Name: b.ext.desc.Name, Version: b.ext.desc.Version, SessionID: h.SessionID,
-			Usage: ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0), State: executor.UsageComplete,
-				Source: b.ext.desc.Capabilities.Usage, CostUSD: new(float64)},
+			// Unknown until a round has finished or has reported usage (countUsage).
+			Usage: ExecutorUsage{State: executor.UsageUnknown, Source: b.ext.desc.Capabilities.Usage},
 		}
 	} else {
 		b.Executor.SessionID = h.SessionID
@@ -225,6 +225,7 @@ func (b *Attempt) runGuardedRound(ctx context.Context, sess executor.Session, in
 // itself is only a claim; its verification, review and commit follow (roundEnd).
 func (b *Attempt) afterExternalRound(res executor.RoundResult, rounds int) error {
 	if res.Ending != executor.EndFinish && res.Ending != executor.EndNoCall && res.Ending != executor.EndBlocker {
+		b.countFailedUsage(res.Usage)
 		return executor.Fail(executor.ReasonProtocol, "executor "+b.ext.desc.Name+" returned the unknown round ending "+core.InspectString(string(res.Ending)))
 	}
 	b.recordExecutor(res, rounds)
@@ -270,17 +271,41 @@ func (b *Attempt) afterExternalRound(res executor.RoundResult, rounds int) error
 	return b.Save(Continuation{Stage: StageBuilderVerify})
 }
 
-// recordExecutor adds a round's reported identity and usage to the Build's executor state.
+// recordExecutor adds a finished round's reported identity and usage to the Build's executor
+// state.
 func (b *Attempt) recordExecutor(res executor.RoundResult, rounds int) {
 	x := b.Executor
-	x.Rounds = rounds
 	if res.Handle.Version != "" {
 		x.Version = res.Handle.Version
 	}
 	if res.Handle.SessionID != "" {
 		x.SessionID = res.Handle.SessionID
 	}
-	x.Usage = x.Usage.Plus(res.Usage, rounds == 1)
+	b.countUsage(res.Usage)
+	x.Rounds = rounds
+}
+
+// countFailedUsage counts the usage that came with a round that did not finish. A usage
+// without any figure reports nothing and leaves the totals as they were.
+func (b *Attempt) countFailedUsage(u executor.Usage) {
+	if u.Input != nil || u.Cached != nil || u.Output != nil || u.Reasoning != nil || u.CostUSD != nil {
+		b.countUsage(u)
+	}
+}
+
+// countUsage adds one round's usage to the executor's totals. While no round has finished and
+// no figure is known, the totals have not started: the usage becomes the total, as a sum with
+// an unknown total would stay unknown.
+func (b *Attempt) countUsage(u executor.Usage) {
+	x := b.Executor
+	total := x.Usage
+	first := x.Rounds == 0 && total.Input == nil && total.Cached == nil && total.Output == nil &&
+		total.Reasoning == nil && total.CostUSD == nil
+	if first {
+		total = ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0),
+			Source: total.Source, CostUSD: new(float64)}
+	}
+	x.Usage = total.Plus(u, first)
 }
 
 // executorUsageLine is the commit summary's account of an executor's usage: harness-reported figures and

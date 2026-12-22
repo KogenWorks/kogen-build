@@ -1,0 +1,95 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-executor/executor"
+)
+
+// acceptanceFailedRound is one scripted agent round: what it does and the usage it returns
+// (nil: none), as the scenario's table states them.
+type acceptanceFailedRound struct {
+	Does  string
+	Usage *struct {
+		Input, Cached, Output int
+		Cost                  float64
+	}
+}
+
+// TestAcceptanceFailedRoundUsage runs one Build over the scripted rounds with the package's
+// stand-in executor, resuming it after each usage-limit stop, and writes what the last run
+// printed and recorded.
+func TestAcceptanceFailedRoundUsage(t *testing.T) {
+	var script []acceptanceFailedRound
+	if err := json.Unmarshal([]byte(os.Getenv("FAILED_ROUND_SCRIPT")), &script); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	e.useExecutor("")
+	ran, limited := 0, false
+	f := newFakeExecutor(t, func(_ int, ctx context.Context, root string, in executor.Input) (executor.RoundResult, error) {
+		if ran == len(script) {
+			return executor.RoundResult{}, errors.New("the Build ran more rounds than the scenario scripts")
+		}
+		r := script[ran]
+		ran++
+		limited = false
+		res := executor.RoundResult{Ending: executor.EndFinish, Claim: r.Does}
+		if u := r.Usage; u != nil {
+			res.Usage = harnessUsage(u.Input, u.Cached, u.Output, u.Cost)
+		}
+		switch r.Does {
+		case "finishes on a red tree":
+			writeFile(t, filepath.Join(root, "app.txt"), "red\n", 0o644)
+		case "finishes on a green tree":
+			writeFile(t, filepath.Join(root, "app.txt"), "candidate\n", 0o644)
+		case "changes the approved acceptance file and finishes":
+			writeFile(t, filepath.Join(root, project.FeaturePath(testSlug)), testFeature+"# changed\n", 0o644)
+		case "fails with executor/failed":
+			return res, executor.Fail(executor.ReasonFailed, "scripted failure")
+		case "moves HEAD and fails with executor/failed":
+			e.run("git", "commit", "--allow-empty", "-qm", "moved by the agent")
+			return res, executor.Fail(executor.ReasonFailed, "scripted failure")
+		case "fails with executor/usage_limit":
+			limited = true
+			return res, executor.Fail(executor.ReasonUsageLimit, "scripted limit")
+		default:
+			return executor.RoundResult{}, fmt.Errorf("unknown scripted round %q", r.Does)
+		}
+		return res, nil
+	})
+	a := e.build(withExecutor(f, nil))
+	id := e.onlyRun()
+	for limited && ran < len(script) {
+		seen := map[string]bool{}
+		for _, x := range e.runIDs() {
+			seen[x] = true
+		}
+		a = e.resume(id, func(in *ResumeInput) {
+			in.External = func(project.Role) (executor.Executor, error) { return f, nil }
+			in.Reviewer = approveWithoutReview{}
+		})
+		for _, x := range e.runIDs() {
+			if !seen[x] {
+				id = x
+			}
+		}
+	}
+	if ran != len(script) {
+		t.Fatalf("the Build ran %d rounds, want the %d scripted\n%s\n%s", ran, len(script), a.shown(), a.errs)
+	}
+	out, err := json.Marshal(map[string]any{"stdout": a.out.String(), "exit": a.exit, "result": e.result(id)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("FAILED_ROUND_RESULT"), out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -159,6 +159,10 @@ func (b *Attempt) drive(ctx context.Context, sess executor.Session, in executor.
 		b.noEdit.roundStart, b.noEdit.wrote = start, false
 		res, err := b.runRound(ctx, sess, in)
 		if err != nil {
+			// Counted before the usage-limit checkpoint, which carries the totals to the resume.
+			if b.ext != nil {
+				b.countFailedUsage(res.Usage)
+			}
 			if e, ok := sys.AsError(err); ok && e.Class == "executor" && e.Reason == executor.ReasonUsageLimit && b.ext != nil {
 				b.Run.recorder().limitWait()
 				if saveErr := b.Save(Continuation{Stage: StageUsageLimit, Feedback: in.Feedback}); saveErr != nil {

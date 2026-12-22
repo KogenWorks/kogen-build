@@ -88,7 +88,7 @@ func (s *fakeSession) Round(ctx context.Context, in executor.Input) (executor.Ro
 	}
 	res, err := s.f.round(s.n, ctx, root, in)
 	if err != nil {
-		return executor.RoundResult{}, err
+		return res, err
 	}
 	if res.Ending == "" {
 		res.Ending = executor.EndFinish

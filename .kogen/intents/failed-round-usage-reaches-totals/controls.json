@@ -1,0 +1,87 @@
+{
+ "correct": {
+  "files": {
+   "build/executor_external.go": {
+    "patch": "--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -161,8 +161,7 @@\n \tif b.Executor == nil {\n \t\tb.Executor = &ExecutorState{\n \t\t\tName: b.ext.desc.Name, Version: b.ext.desc.Version, SessionID: h.SessionID,\n-\t\t\tUsage: ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0), State: executor.UsageComplete,\n-\t\t\t\tSource: b.ext.desc.Capabilities.Usage, CostUSD: new(float64)},\n+\t\t\tUsage: ExecutorUsage{State: executor.UsageUnknown, Source: b.ext.desc.Capabilities.Usage},\n \t\t}\n \t} else {\n \t\tb.Executor.SessionID = h.SessionID\n@@ -225,6 +224,7 @@\n // itself is only a claim; its verification, review and commit follow (roundEnd).\n func (b *Attempt) afterExternalRound(res executor.RoundResult, rounds int) error {\n \tif res.Ending != executor.EndFinish && res.Ending != executor.EndNoCall && res.Ending != executor.EndBlocker {\n+\t\tb.countFailedRound(res.Usage)\n \t\treturn executor.Fail(executor.ReasonProtocol, \"executor \"+b.ext.desc.Name+\" returned the unknown round ending \"+core.InspectString(string(res.Ending)))\n \t}\n \tb.recordExecutor(res, rounds)\n@@ -273,6 +273,7 @@\n // recordExecutor adds a round's reported identity and usage to the Build's executor state.\n func (b *Attempt) recordExecutor(res executor.RoundResult, rounds int) {\n \tx := b.Executor\n+\tb.countUsage(res.Usage)\n \tx.Rounds = rounds\n \tif res.Handle.Version != \"\" {\n \t\tx.Version = res.Handle.Version\n@@ -280,7 +281,27 @@\n \tif res.Handle.SessionID != \"\" {\n \t\tx.SessionID = res.Handle.SessionID\n \t}\n-\tx.Usage = x.Usage.Plus(res.Usage, rounds == 1)\n+}\n+\n+// countFailedRound counts what a round that failed still reported. A round that reported no\n+// figure leaves the totals as they were, and no failed round is counted in Rounds.\n+func (b *Attempt) countFailedRound(u executor.Usage) {\n+\tif u.Input != nil || u.Cached != nil || u.Output != nil || u.Reasoning != nil || u.CostUSD != nil {\n+\t\tb.countUsage(u)\n+\t}\n+}\n+\n+// countUsage adds a round's usage to the Build's totals. The totals are unknown until the\n+// first usage is counted, which becomes the total; a finished round that reported nothing\n+// makes them unknown for good.\n+func (b *Attempt) countUsage(u executor.Usage) {\n+\ttotal := b.Executor.Usage\n+\tfirst := b.Executor.Rounds == 0 && total.Input == nil && total.Cached == nil && total.Output == nil && total.Reasoning == nil && total.CostUSD == nil\n+\tif first {\n+\t\ttotal = ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0),\n+\t\t\tSource: total.Source, CostUSD: new(float64)}\n+\t}\n+\tb.Executor.Usage = total.Plus(u, first)\n }\n \n // executorUsageLine is the commit summary's account of an executor's usage: harness-reported figures and\n"
+   },
+   "build/builder.go": {
+    "patch": "--- a/build/builder.go\n+++ b/build/builder.go\n@@ -159,6 +159,9 @@\n \t\tb.noEdit.roundStart, b.noEdit.wrote = start, false\n \t\tres, err := b.runRound(ctx, sess, in)\n \t\tif err != nil {\n+\t\t\tif b.ext != nil {\n+\t\t\t\tb.countFailedRound(res.Usage)\n+\t\t\t}\n \t\t\tif e, ok := sys.AsError(err); ok && e.Class == \"executor\" && e.Reason == executor.ReasonUsageLimit && b.ext != nil {\n \t\t\t\tb.Run.recorder().limitWait()\n \t\t\t\tif saveErr := b.Save(Continuation{Stage: StageUsageLimit, Feedback: in.Feedback}); saveErr != nil {\n"
+   },
+   "build/executor_test.go": {
+    "patch": "--- a/build/executor_test.go\n+++ b/build/executor_test.go\n@@ -88,7 +88,7 @@\n \t}\n \tres, err := s.f.round(s.n, ctx, root, in)\n \tif err != nil {\n-\t\treturn executor.RoundResult{}, err\n+\t\treturn res, err\n \t}\n \tif res.Ending == \"\" {\n \t\tres.Ending = executor.EndFinish\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "starts the totals at a complete zero",
+   "scenario": "A first round that fails without usage leaves the totals unknown",
+   "step": "Then failed-round-usage-reaches-totals: the output has the line \"  executor: claude-code (harness-reported tokens input=unknown cached=unknown output=unknown reasoning=unknown, estimate unknown)\"",
+   "files": {
+    "build/executor_external.go": {
+     "patch": "--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -161,7 +161,8 @@\n \tif b.Executor == nil {\n \t\tb.Executor = &ExecutorState{\n \t\t\tName: b.ext.desc.Name, Version: b.ext.desc.Version, SessionID: h.SessionID,\n-\t\t\tUsage: ExecutorUsage{State: executor.UsageUnknown, Source: b.ext.desc.Capabilities.Usage},\n+\t\t\tUsage: ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0), State: executor.UsageComplete,\n+\t\t\t\tSource: b.ext.desc.Capabilities.Usage, CostUSD: new(float64)},\n \t\t}\n \t} else {\n \t\tb.Executor.SessionID = h.SessionID\n"
+    }
+   }
+  },
+  {
+   "name": "adds the first counted usage to the unknown totals",
+   "scenario": "A first round that fails with usage has it counted",
+   "step": "Then failed-round-usage-reaches-totals: the output has the line \"  executor: claude-code (harness-reported tokens input=100 cached=10 output=40 reasoning=unknown, estimate $0.2500)\"",
+   "files": {
+    "build/executor_external.go": {
+     "patch": "--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -297,10 +297,6 @@\n func (b *Attempt) countUsage(u executor.Usage) {\n \ttotal := b.Executor.Usage\n \tfirst := b.Executor.Rounds == 0 && total.Input == nil && total.Cached == nil && total.Output == nil && total.Reasoning == nil && total.CostUSD == nil\n-\tif first {\n-\t\ttotal = ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0),\n-\t\t\tSource: total.Source, CostUSD: new(float64)}\n-\t}\n \tb.Executor.Usage = total.Plus(u, first)\n }\n \n"
+    }
+   }
+  },
+  {
+   "name": "drops the usage of a failed round",
+   "scenario": "A later round that fails with usage adds it to the finished rounds",
+   "step": "Then failed-round-usage-reaches-totals: the output has the line \"  executor: claude-code (harness-reported tokens input=150 cached=15 output=60 reasoning=unknown, estimate $0.5000)\"",
+   "files": {
+    "build/builder.go": {
+     "patch": "--- a/build/builder.go\n+++ b/build/builder.go\n@@ -159,9 +159,6 @@\n \t\tb.noEdit.roundStart, b.noEdit.wrote = start, false\n \t\tres, err := b.runRound(ctx, sess, in)\n \t\tif err != nil {\n-\t\t\tif b.ext != nil {\n-\t\t\t\tb.countFailedRound(res.Usage)\n-\t\t\t}\n \t\t\tif e, ok := sys.AsError(err); ok && e.Class == \"executor\" && e.Reason == executor.ReasonUsageLimit && b.ext != nil {\n \t\t\t\tb.Run.recorder().limitWait()\n \t\t\t\tif saveErr := b.Save(Continuation{Stage: StageUsageLimit, Feedback: in.Feedback}); saveErr != nil {\n"
+    }
+   }
+  },
+  {
+   "name": "counts only executor failures, not custody stops",
+   "scenario": "A finished round stopped by the protected-file check has its usage counted",
+   "step": "Then failed-round-usage-reaches-totals: the output has the line \"  executor: claude-code (harness-reported tokens input=100 cached=10 output=40 reasoning=unknown, estimate $0.2500)\"",
+   "files": {
+    "build/builder.go": {
+     "patch": "--- a/build/builder.go\n+++ b/build/builder.go\n@@ -159,7 +159,7 @@\n \t\tb.noEdit.roundStart, b.noEdit.wrote = start, false\n \t\tres, err := b.runRound(ctx, sess, in)\n \t\tif err != nil {\n-\t\t\tif b.ext != nil {\n+\t\t\tif e, ok := sys.AsError(err); ok && e.Class == \"executor\" && b.ext != nil {\n \t\t\t\tb.countFailedRound(res.Usage)\n \t\t\t}\n \t\t\tif e, ok := sys.AsError(err); ok && e.Class == \"executor\" && e.Reason == executor.ReasonUsageLimit && b.ext != nil {\n"
+    }
+   }
+  },
+  {
+   "name": "lets a failed round without usage make the totals unknown",
+   "scenario": "A later round that fails without usage leaves the totals as they were",
+   "step": "Then failed-round-usage-reaches-totals: the output has the line \"  executor: claude-code (harness-reported tokens input=100 cached=10 output=40 reasoning=unknown, estimate $0.2500)\"",
+   "files": {
+    "build/executor_external.go": {
+     "patch": "--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -286,9 +286,7 @@\n // countFailedRound counts what a round that failed still reported. A round that reported no\n // figure leaves the totals as they were, and no failed round is counted in Rounds.\n func (b *Attempt) countFailedRound(u executor.Usage) {\n-\tif u.Input != nil || u.Cached != nil || u.Output != nil || u.Reasoning != nil || u.CostUSD != nil {\n-\t\tb.countUsage(u)\n-\t}\n+\tb.countUsage(u)\n }\n \n // countUsage adds a round's usage to the Build's totals. The totals are unknown until the\n"
+    }
+   }
+  },
+  {
+   "name": "counts a failed round in executor.rounds",
+   "scenario": "A first round that fails with usage has it counted",
+   "step": "And failed-round-usage-reaches-totals: executor.rounds in result.json is 0",
+   "files": {
+    "build/executor_external.go": {
+     "patch": "--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -288,6 +288,7 @@\n func (b *Attempt) countFailedRound(u executor.Usage) {\n \tif u.Input != nil || u.Cached != nil || u.Output != nil || u.Reasoning != nil || u.CostUSD != nil {\n \t\tb.countUsage(u)\n+\t\tb.Executor.Rounds++\n \t}\n }\n \n"
+    }
+   }
+  },
+  {
+   "name": "lets later usage replace totals a finished round made unknown",
+   "scenario": "A finished round that reports no usage still makes the totals unknown",
+   "step": "Then failed-round-usage-reaches-totals: the output has the line \"  executor: claude-code (harness-reported tokens input=unknown cached=unknown output=unknown reasoning=unknown, estimate unknown)\"",
+   "files": {
+    "build/executor_external.go": {
+     "patch": "--- a/build/executor_external.go\n+++ b/build/executor_external.go\n@@ -296,7 +296,7 @@\n // makes them unknown for good.\n func (b *Attempt) countUsage(u executor.Usage) {\n \ttotal := b.Executor.Usage\n-\tfirst := b.Executor.Rounds == 0 && total.Input == nil && total.Cached == nil && total.Output == nil && total.Reasoning == nil && total.CostUSD == nil\n+\tfirst := total.Input == nil && total.Cached == nil && total.Output == nil && total.Reasoning == nil && total.CostUSD == nil\n \tif first {\n \t\ttotal = ExecutorUsage{Input: core.Count(0), Cached: core.Count(0), Output: core.Count(0), Reasoning: core.Count(0),\n \t\t\tSource: total.Source, CostUSD: new(float64)}\n"
+    }
+   }
+  }
+ ]
+}
