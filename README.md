@@ -260,6 +260,20 @@ checks, Review, landing or deployment; those remain the ordinary pipeline's job,
 Build, check or Review result satisfies a gate of the fresh attempt. The original queue item and
 Problem20 stay held, and nothing is deleted, replaced or reset.
 
+## Permitting lint silences and configuration edits
+
+Build refuses candidates that add lint-silencing comments or edit lint configuration files
+unless the approved Intent explicitly permits them. Only standalone sentences in the approved
+Intent's prose are honored:
+
+- `This change silences <Rule> in <path>: <reason>.` permits adding a silence for `<Rule>` in
+  exactly `<path>`.
+- `This change edits the lint configuration <path>: <reason>.` permits adding, changing or
+  deleting the lint configuration file `<path>`.
+
+A line in any other file, in a comment or in a finish message permits nothing, and a line with
+a mistake permits nothing.
+
 ## Retiring historical material
 
 To authorize deletion, put standalone affirmative sentences in the approved Intent's prose,

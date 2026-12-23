@@ -5,7 +5,7 @@ each Kogen dependency: one suite per producer, at the version `go.mod` pins.
 
 | Suite | Producer module | Pins |
 | --- | --- | --- |
-| `consumes/kogen-coordinator/` | `github.com/KogenAI/kogen-coordinator` | `durable`, `git`, `project`, `route` and `rules`: the Git custody, the project files, the Intent and approval formats, the verify → review → repair → commit routing and the scoped Studio rule snapshot |
+| `consumes/kogen-coordinator/` | `github.com/KogenAI/kogen-coordinator` | `durable`, `git`, `project`, `route`, `rules` and `silencing`: the Git custody, the project files, the Intent and approval formats, the verify → review → repair → commit routing, the scoped Studio rule snapshot and the added lint-silencing check |
 | `consumes/kogen-executor/` | `github.com/KogenAI/kogen-executor` | `agent`, `core`, `executor` and `thinking`: the executor contract, the persisted token, review and executor-state records and the builder's agent helpers |
 | `consumes/kogen-loop/` | `github.com/KogenAI/kogen-loop` | `api`, `loop`, `provider`, `sys` and `tools`: the model loop, the provider client and its cache, the session, errors and exit codes, and the native tools |
 | `consumes/kogen-review/` | `github.com/KogenAI/kogen-review` | `review`: the independent review's input, its `Env`, sessions, verdicts and material |
@@ -190,6 +190,27 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `rules.Snapshot.RetrievedAt` | TestRulesLoadSnapshotAndCache |
 | `rules.Snapshot.Rules` | TestRulesLoadSnapshotAndCache |
 | `rules.Snapshot.Scope` | TestRulesLoadSnapshotAndCache |
+| `silencing.Compare` | TestSilencingCompare |
+| `silencing.ConfigChange` | TestSilencingCompare |
+| `silencing.ConfigChange.Path` | TestSilencingCompare |
+| `silencing.FileRise` | TestSilencingCompare |
+| `silencing.FileRise.Markers` | TestSilencingCompare |
+| `silencing.FileRise.Path` | TestSilencingCompare |
+| `silencing.Marker` | TestSilencingCompare |
+| `silencing.Marker.Line` | TestSilencingCompare |
+| `silencing.Marker.Rule` | TestSilencingCompare |
+| `silencing.Marker.Text` | TestSilencingCompare |
+| `silencing.Mistake` | TestSilencingPermissionsAndMistakes |
+| `silencing.Options` | TestSilencingCompare |
+| `silencing.Options.Exclude` | TestSilencingCompare |
+| `silencing.Options.Permissions` | TestSilencingCompare |
+| `silencing.Permission` | TestSilencingPermissionsAndMistakes |
+| `silencing.Permissions` | TestSilencingPermissionsAndMistakes, TestSilencingCompare |
+| `silencing.Result` | TestSilencingCompare |
+| `silencing.Result.Configs` | TestSilencingCompare |
+| `silencing.Result.Rises` | TestSilencingCompare |
+| `silencing.Rise` | TestSilencingCompare |
+| `silencing.Rise.Files` | TestSilencingCompare |
 
 ### kogen-executor
 

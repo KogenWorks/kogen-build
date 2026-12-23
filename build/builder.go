@@ -109,6 +109,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		"# Protected paths\n\n" +
 		protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
 		manifestNotice + "\n\n" +
+		silencingNotice + "\n\n" +
 		sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
 	files, err := b.repo.OK("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {

@@ -6,6 +6,8 @@ const (
 
 	manifestNotice = `Dependency manifests and lockfiles that are not in this baseline remain editable inputs for approved implementation changes. Their editable portions do not authorize weakening, removing or bypassing a configured check or changing actual verification configuration. Preserve all configured checks, their commands and the behavior they verify. Protection is whole-file: if a combined check-definition manifest is listed above, it cannot be edited for dependencies either.`
 
+	silencingNotice = `When a check reports a finding, repair the code. Never add a comment or annotation that silences a check, and never change a lint configuration to get a pass; Kogen refuses both unless the approved Intent permits that exact rule and file.`
+
 	sharedSupportNotice = `Shared test support is not edited unless the Intent names it: the files every test loads (the suite's entry or bootstrap file, shared helper and support modules, the test-environment configuration and dependency manifests) stay as they are, because an edit that makes your own tests pass can break other tests or the collection of results. When your tests need different behaviour from a shared helper, add a helper beside your own new test files (a new file, a local override, or inline code in the test) and leave the shared file byte-identical.`
 
 	historicalFilesNotice = `Files in another Intent's folder under .kogen/intents are never edited or deleted. Step files and drivers in features/steps named after another Intent are never edited or deleted. A new step file needs its own world key rather than a shared fixture key. The Intent's own folder under .kogen/intents and newly added files remain editable.`

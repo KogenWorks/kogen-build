@@ -1,0 +1,96 @@
+{
+  "correct": {
+    "files": {
+      "go.mod": "module github.com/KogenAI/kogen-build\n\ngo 1.27.2\n\nrequire (\n\tgithub.com/KogenAI/kogen-coordinator v0.0.0-20261223095019-c700159d74cd\n\tgithub.com/KogenAI/kogen-executor v0.0.0-20261221174321-3559c334b6c8\n\tgithub.com/KogenAI/kogen-loop v0.0.0-20261218080211-79cf900bae06\n\tgithub.com/KogenAI/kogen-review v0.0.0-20261221172828-f3dda0dd93cf\n\tgithub.com/KogenAI/kogen-verification v0.0.0-20261222174148-b2e7abe926a3\n)\n\nrequire golang.org/x/text v0.43.0 // indirect\n",
+      "go.sum": "github.com/KogenAI/kogen-coordinator v0.0.0-20261221174219-eb4dee2db5a4 h1:RABjvQDBOIjZZ76YSrdkvmIXAR9CWBrGp/sc23nMCis=\ngithub.com/KogenAI/kogen-coordinator v0.0.0-20261221174219-eb4dee2db5a4/go.mod h1:SR9BBvnCfFrNHnL7J3D9lCicIubivffh21/q/4TXIFk=\ngithub.com/KogenAI/kogen-coordinator v0.0.0-20261223095019-c700159d74cd h1:/0oL4PIrbhRAGGCxhDIWHzA6C76j3QqxdyYYaR05Ptg=\ngithub.com/KogenAI/kogen-coordinator v0.0.0-20261223095019-c700159d74cd/go.mod h1:SR9BBvnCfFrNHnL7J3D9lCicIubivffh21/q/4TXIFk=\ngithub.com/KogenAI/kogen-executor v0.0.0-20261221174321-3559c334b6c8 h1:Uxp1zA4CEbuJg95bzQnFXfEygun1zd3fc9RWiqzWDlo=\ngithub.com/KogenAI/kogen-executor v0.0.0-20261221174321-3559c334b6c8/go.mod h1:WGMP4rLO/MzJEZm2XPKuoNXJoBzJtutrKl57AIGAiBo=\ngithub.com/KogenAI/kogen-loop v0.0.0-20261218080211-79cf900bae06 h1:cpXWUoGTVqV7mgohOv/0l27ol+erQ71FeQi63dNgKvk=\ngithub.com/KogenAI/kogen-loop v0.0.0-20261218080211-79cf900bae06/go.mod h1:yPduvTAVdxH5egqW82Uis/ZhemRb5gNSdzTll/f6bG0=\ngithub.com/KogenAI/kogen-review v0.0.0-20261221172828-f3dda0dd93cf h1:3zLR27JbZ9M7NoI9TltSR7fJik7PAqAgaBOUXsW0ocY=\ngithub.com/KogenAI/kogen-review v0.0.0-20261221172828-f3dda0dd93cf/go.mod h1:ZXhJXtDdJiKd7tDq8rd5k+O3Nh1i5nib5VUhvMxNQh0=\ngithub.com/KogenAI/kogen-verification v0.0.0-20261222174148-b2e7abe926a3 h1:aU1Rh4DZgEPk98OqRFoleSjqAxePmfC8JE0+OUpiugE=\ngithub.com/KogenAI/kogen-verification v0.0.0-20261222174148-b2e7abe926a3/go.mod h1:T8n9n5ILi+u9/xVkQWJHnys/Isc7cAeGyLFL3bJuOCU=\ngolang.org/x/text v0.43.0 h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=\ngolang.org/x/text v0.43.0/go.mod h1:hbSIYA/amXcRXTFSZqh8tWHEoqRvvbKPJ2uz/KU+a+s=\n",
+      "build/silencing.go": "package build\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"strings\"\n\n\t\"github.com/KogenAI/kogen-coordinator/silencing\"\n\t\"github.com/KogenAI/kogen-verification/verify\"\n)\n\nconst (\n\tsilencingCheckName = \"added-silencing\"\n\tsilencingMaxPlaces = 40\n\tsilencingMaxRunes  = 160\n\tsilencingClosing   = \"Repair the code that the check reports and remove the silencing comment. Only the approved Intent can permit one, and it cannot be changed in this Build.\"\n\tsilencingNotice    = \"When a check reports a finding, repair the code. Never add a comment or annotation that silences a check, and never change a lint configuration to get a pass; Kogen refuses both unless the approved Intent permits that exact rule and file.\"\n)\n\nfunc (b *Attempt) checkSilencing(ctx context.Context, pass *verify.Pass) error {\n\tif !pass.Clean || pass.Tree == \"\" {\n\t\treturn nil\n\t}\n\tif err := ctx.Err(); err != nil {\n\t\treturn err\n\t}\n\tperms, _ := silencing.Permissions(b.IntentText)\n\tres, err := silencing.Compare(b.repo, b.Start, pass.Tree, silencing.Options{\n\t\tExclude:     b.Baseline,\n\t\tPermissions: perms,\n\t})\n\tif err != nil {\n\t\treturn err\n\t}\n\toutput := formatSilencing(res)\n\tif output == \"\" {\n\t\treturn nil\n\t}\n\tpass.Checks = append(pass.Checks, verify.CommandResult{\n\t\tName:    silencingCheckName,\n\t\tCommand: silencingCheckName,\n\t\tStatus:  1,\n\t\tOutput:  output,\n\t})\n\tpass.Failing = append(pass.Failing, silencingCheckName)\n\tpass.Green = false\n\treturn nil\n}\n\nfunc formatSilencing(res silencing.Result) string {\n\tvar places []string\n\tfor _, rise := range res.Rises {\n\t\tfor _, f := range rise.Files {\n\t\t\tfor _, m := range f.Markers {\n\t\t\t\ttext := m.Text\n\t\t\t\tif runes := []rune(text); len(runes) > silencingMaxRunes {\n\t\t\t\t\ttext = string(runes[:silencingMaxRunes])\n\t\t\t\t}\n\t\t\t\tplaces = append(places, fmt.Sprintf(\"%s:%d (%s): %s\", f.Path, m.Line, m.Rule, text))\n\t\t\t}\n\t\t}\n\t}\n\tfor _, cfg := range res.Configs {\n\t\tplaces = append(places, fmt.Sprintf(\"%s (%s)\", cfg.Path, cfg.Change))\n\t}\n\tif len(places) == 0 {\n\t\treturn \"\"\n\t}\n\tvar lines []string\n\tif len(places) > silencingMaxPlaces {\n\t\tlines = append(lines, places[:silencingMaxPlaces]...)\n\t\tlines = append(lines, fmt.Sprintf(\"... and %d more\", len(places)-silencingMaxPlaces))\n\t} else {\n\t\tlines = places\n\t}\n\tlines = append(lines, silencingClosing)\n\treturn strings.Join(lines, \"\\n\")\n}\n",
+      "build/build.go": {
+        "patch": "--- a/build/build.go\n+++ b/build/build.go\n@@ -915,6 +915,9 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {\n \tif err := b.runProofs(ctx, &pass); err != nil {\n \t\treturn verify.Pass{}, err\n \t}\n+\tif err := b.checkSilencing(ctx, &pass); err != nil {\n+\t\treturn verify.Pass{}, err\n+\t}\n \tb.LastPass = &pass\n \treturn pass, b.Track()\n }\n"
+      },
+      "build/builder.go": {
+        "patch": "--- a/build/builder.go\n+++ b/build/builder.go\n@@ -109,6 +109,7 @@ func (b *Attempt) brief() (executor.Brief, error) {\n \t\t\"# Protected paths\\n\\n\" +\n \t\tprotectedIntro + \"\\n\" + strings.Join(baseline, \"\\n\") + \"\\n\\n\" +\n \t\tmanifestNotice + \"\\n\\n\" +\n+\t\tsilencingNotice + \"\\n\\n\" +\n \t\tsharedSupportNotice + \"\\n\\n\" + b.historyNotice() + \"\\n\\n\"\n \tfiles, err := b.repo.OK(\"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n \tif err != nil {\n"
+      },
+      "build/envfailure.go": {
+        "patch": "--- a/build/envfailure.go\n+++ b/build/envfailure.go\n@@ -50,6 +50,9 @@ func (b *Attempt) hostOrBaseStop(pass verify.Pass) error {\n \tvar stop *verify.CommandResult\n \tvar failure string\n \tfor i, r := range pass.Checks {\n+\t\tif r.Name == silencingCheckName {\n+\t\t\tcontinue\n+\t\t}\n \t\ttext, ok := verify.EnvFailure(r)\n \t\tif !ok {\n \t\t\tcontinue\n"
+      },
+      "build/noprogress.go": {
+        "patch": "--- a/build/noprogress.go\n+++ b/build/noprogress.go\n@@ -245,6 +245,9 @@ func (b *Attempt) externalNoEditNotice(round int, pass verify.Pass) string {\n // the host-or-base rule stops on (timeout, disk, memory or files). One such check suffices.\n func hostFailedPass(pass verify.Pass) bool {\n \tfor _, r := range pass.Checks {\n+\t\tif r.Name == silencingCheckName {\n+\t\t\tcontinue\n+\t\t}\n \t\tif text, ok := verify.EnvFailure(r); ok && envFailureKind(text) != \"other\" {\n \t\t\treturn true\n \t\t}\n"
+      },
+      "build/goal.go": {
+        "patch": "--- a/build/goal.go\n+++ b/build/goal.go\n@@ -111,6 +111,9 @@ var mask = (*verify.Redactor)(nil).Redact\n \n func hostFailed(pass verify.Pass) bool {\n \treturn slices.ContainsFunc(pass.Checks, func(r verify.CommandResult) bool {\n+\t\tif r.Name == silencingCheckName {\n+\t\t\treturn false\n+\t\t}\n \t\t_, ok := verify.EnvFailure(r)\n \t\treturn ok\n \t})\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "no-silencing-check",
+      "scenario": "Added Elixir silencing fails verification and is repaired in the next round",
+      "step": "Then build-refuses-added-silencing: pass 1 fails \"added-silencing\" with \"lib/a.ex\", line 2, \"SampleRule\" and the closing sentence, and after removal pass 2 lands with only configured checks",
+      "files": {
+        "build/build.go": {
+          "patch": "--- a/build/build.go\n+++ b/build/build.go\n@@ -915,9 +915,6 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {\n \tif err := b.runProofs(ctx, &pass); err != nil {\n \t\treturn verify.Pass{}, err\n \t}\n-\tif err := b.checkSilencing(ctx, &pass); err != nil {\n-\t\treturn verify.Pass{}, err\n-\t}\n \tb.LastPass = &pass\n \treturn pass, b.Track()\n }\n"
+        }
+      }
+    },
+    {
+      "name": "host-failure-on-oom-comment",
+      "scenario": "Repeated added silencing stops as repeated failure even with host-failure words",
+      "step": "Then build-refuses-added-silencing: the Build stops as candidate no_progress without a commit and not as a host failure",
+      "files": {
+        "build/envfailure.go": {
+          "patch": "--- a/build/envfailure.go\n+++ b/build/envfailure.go\n@@ -50,9 +50,6 @@ func (b *Attempt) hostOrBaseStop(pass verify.Pass) error {\n \tvar stop *verify.CommandResult\n \tvar failure string\n \tfor i, r := range pass.Checks {\n-\t\tif r.Name == silencingCheckName {\n-\t\t\tcontinue\n-\t\t}\n \t\ttext, ok := verify.EnvFailure(r)\n \t\tif !ok {\n \t\t\tcontinue\n"
+        }
+      }
+    },
+    {
+      "name": "ignores-intent-permissions",
+      "scenario": "Approved Intent silence permission allows only the exact rule and file",
+      "step": "Then build-refuses-added-silencing: the permitted silence lands while wrong file, wrong rule and permission lines in README or code fail \"added-silencing\" and editing the Intent stops as changed baseline",
+      "files": {
+        "build/silencing.go": {
+          "patch": "--- a/build/silencing.go\n+++ b/build/silencing.go\n@@ -26,7 +26,7 @@ func (b *Attempt) checkSilencing(ctx context.Context, pass *verify.Pass) error {\n \tperms, _ := silencing.Permissions(b.IntentText)\n \tres, err := silencing.Compare(b.repo, b.Start, pass.Tree, silencing.Options{\n \t\tExclude:     b.Baseline,\n-\t\tPermissions: perms,\n+\t\tPermissions: nil,\n \t})\n \tif err != nil {\n \t\treturn err\n"
+        }
+      }
+    },
+    {
+      "name": "ignores-config-changes",
+      "scenario": "Editing an unprotected lint configuration is refused unless the approved Intent permits it",
+      "step": "Then build-refuses-added-silencing: editing \".credo.exs\" fails \"added-silencing\" naming \".credo.exs\" without permission and lands with the approved Intent permission",
+      "files": {
+        "build/silencing.go": {
+          "patch": "--- a/build/silencing.go\n+++ b/build/silencing.go\n@@ -60,9 +60,6 @@ func formatSilencing(res silencing.Result) string {\n \t\t\t}\n \t\t}\n \t}\n-\tfor _, cfg := range res.Configs {\n-\t\tplaces = append(places, fmt.Sprintf(\"%s (%s)\", cfg.Path, cfg.Change))\n-\t}\n \tif len(places) == 0 {\n \t\treturn \"\"\n \t}\n"
+        }
+      }
+    },
+    {
+      "name": "no-place-cap",
+      "scenario": "Fifty added silences cap feedback at forty places plus the remaining count and closing sentence",
+      "step": "Then build-refuses-added-silencing: the \"added-silencing\" feedback lists 40 places for \"lib/many.ex\", reports 10 remaining and ends with the closing sentence",
+      "files": {
+        "build/silencing.go": {
+          "patch": "--- a/build/silencing.go\n+++ b/build/silencing.go\n@@ -66,12 +66,7 @@ func formatSilencing(res silencing.Result) string {\n \tif len(places) == 0 {\n \t\treturn \"\"\n \t}\n-\tvar lines []string\n-\tif len(places) > silencingMaxPlaces {\n-\t\tlines = append(lines, places[:silencingMaxPlaces]...)\n-\t\tlines = append(lines, fmt.Sprintf(\"... and %d more\", len(places)-silencingMaxPlaces))\n-\t} else {\n-\t\tlines = places\n-\t}\n+\tlines := places\n \tlines = append(lines, silencingClosing)\n \treturn strings.Join(lines, \"\\n\")\n }\n"
+        }
+      }
+    },
+    {
+      "name": "no-comment-truncation",
+      "scenario": "Long silencing comment text is cut to 160 characters",
+      "step": "Then build-refuses-added-silencing: the \"added-silencing\" output cuts the comment text at 160 characters and omits \"TAIL_BEYOND_160\"",
+      "files": {
+        "build/silencing.go": {
+          "patch": "--- a/build/silencing.go\n+++ b/build/silencing.go\n@@ -53,9 +53,6 @@ func formatSilencing(res silencing.Result) string {\n \t\tfor _, f := range rise.Files {\n \t\t\tfor _, m := range f.Markers {\n \t\t\t\ttext := m.Text\n-\t\t\t\tif runes := []rune(text); len(runes) > silencingMaxRunes {\n-\t\t\t\t\ttext = string(runes[:silencingMaxRunes])\n-\t\t\t\t}\n \t\t\t\tplaces = append(places, fmt.Sprintf(\"%s:%d (%s): %s\", f.Path, m.Line, m.Rule, text))\n \t\t\t}\n \t\t}\n"
+        }
+      }
+    },
+    {
+      "name": "missing-brief-rule",
+      "scenario": "Native and external builder briefs include the silencing rule once after dependency manifests",
+      "step": "Then build-refuses-added-silencing: both native and external opening briefs contain the silencing rule once directly after dependency manifests while builder.md and goal-builder.md stay unchanged",
+      "files": {
+        "build/builder.go": {
+          "patch": "--- a/build/builder.go\n+++ b/build/builder.go\n@@ -109,7 +109,6 @@ func (b *Attempt) brief() (executor.Brief, error) {\n \t\t\"# Protected paths\\n\\n\" +\n \t\tprotectedIntro + \"\\n\" + strings.Join(baseline, \"\\n\") + \"\\n\\n\" +\n \t\tmanifestNotice + \"\\n\\n\" +\n-\t\tsilencingNotice + \"\\n\\n\" +\n \t\tsharedSupportNotice + \"\\n\\n\" + b.historyNotice() + \"\\n\\n\"\n \tfiles, err := b.repo.OK(\"ls-files\", \"-z\", \"--cached\", \"--others\", \"--exclude-standard\")\n \tif err != nil {\n"
+        }
+      }
+    }
+  ]
+}

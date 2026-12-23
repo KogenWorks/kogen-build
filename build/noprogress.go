@@ -245,6 +245,9 @@ func (b *Attempt) externalNoEditNotice(round int, pass verify.Pass) string {
 // the host-or-base rule stops on (timeout, disk, memory or files). One such check suffices.
 func hostFailedPass(pass verify.Pass) bool {
 	for _, r := range pass.Checks {
+		if r.Name == addedSilencingCheck {
+			continue
+		}
 		if text, ok := verify.EnvFailure(r); ok && envFailureKind(text) != "other" {
 			return true
 		}

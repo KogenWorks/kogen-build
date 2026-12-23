@@ -915,6 +915,9 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	if err := b.runProofs(ctx, &pass); err != nil {
 		return verify.Pass{}, err
 	}
+	if err := b.checkAddedSilencing(&pass); err != nil {
+		return verify.Pass{}, err
+	}
 	b.LastPass = &pass
 	return pass, b.Track()
 }

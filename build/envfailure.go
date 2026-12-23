@@ -50,6 +50,9 @@ func (b *Attempt) hostOrBaseStop(pass verify.Pass) error {
 	var stop *verify.CommandResult
 	var failure string
 	for i, r := range pass.Checks {
+		if r.Name == addedSilencingCheck {
+			continue
+		}
 		text, ok := verify.EnvFailure(r)
 		if !ok {
 			continue

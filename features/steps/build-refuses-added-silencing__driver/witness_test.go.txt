@@ -1,0 +1,377 @@
+package build
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+type silencingWitnessReport struct {
+	Exit          int                    `json:"exit"`
+	Commits       int                    `json:"commits"`
+	Passes        int                    `json:"passes"`
+	Stdout        string                 `json:"stdout"`
+	Stderr        string                 `json:"stderr"`
+	ErrorCategory string                 `json:"error_category"`
+	ErrorKind     string                 `json:"error_kind"`
+	ErrorMessage  string                 `json:"error_message"`
+	OutcomeChecks []verify.CommandResult `json:"outcome_checks"`
+	SecondRequest string                 `json:"second_request"`
+}
+
+func silencingCommitCount(e *env, start string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(e.gitOut("rev-list", "--count", start+"..HEAD")))
+	return n
+}
+
+func silencingEnv(t *testing.T, intentExtra string) (*env, string) {
+	t.Helper()
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{{Name: "always-pass", Run: "true"}}
+	})
+	if intentExtra != "" {
+		e.write(project.IntentMDPath(testSlug), e.read(project.IntentMDPath(testSlug))+"\n"+intentExtra+"\n")
+		e.approve()
+	}
+	return e, e.head()
+}
+
+func silencingRun(e *env, start string, extra ...func(*Input)) silencingWitnessReport {
+	var out Outcome
+	opts := append([]func(*Input){func(in *Input) { in.Outcome = &out }}, extra...)
+	a := e.build(opts...)
+	rep := silencingWitnessReport{
+		Exit:          a.exit,
+		Commits:       silencingCommitCount(e, start),
+		Stdout:        a.out.String(),
+		Stderr:        a.errs.String(),
+		OutcomeChecks: out.Checks,
+	}
+	if ids := e.runs(); len(ids) > 0 {
+		res := e.result(ids[len(ids)-1])
+		if p, ok := res["passes"].(float64); ok {
+			rep.Passes = int(p)
+		}
+	}
+	if out.Error != nil {
+		rep.ErrorCategory = out.Error.Class
+		rep.ErrorKind = out.Error.Reason
+		rep.ErrorMessage = out.Error.Detail
+	} else if a.err != nil {
+		rep.ErrorCategory = "internal"
+		rep.ErrorKind = "error"
+		rep.ErrorMessage = a.err.Error()
+	}
+	if reqs := e.prov.requests(); len(reqs) >= 2 {
+		if b, err := json.Marshal(reqs[1]); err == nil {
+			rep.SecondRequest = string(b)
+		}
+	}
+	return rep
+}
+
+func (e *env) runs() []string {
+	entries, err := os.ReadDir(e.root + "/.kogen/local/runs")
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, ent := range entries {
+		if ent.IsDir() {
+			ids = append(ids, ent.Name())
+		}
+	}
+	return ids
+}
+
+const sampleElixirSilence = "defmodule A do\n  # credo:disable-for-next-line Sample.Check.SampleRule\n  def f, do: :ok\nend\n"
+const sampleElixirClean = "defmodule A do\n  def f, do: :ok\nend\n"
+
+func TestAddedSilencingWitness(t *testing.T) {
+	caseName := os.Getenv("SILENCING_WITNESS_CASE")
+	outPath := os.Getenv("SILENCING_WITNESS_OUT")
+	if caseName == "" || outPath == "" {
+		t.Skip("witness env not set")
+	}
+
+	var payload any
+	switch caseName {
+	case "elixir-add-and-repair":
+		e, start := silencingEnv(t, "")
+		e.prov.then(
+			e.prov.calls(
+				"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+				"write_file", map[string]any{"path": "lib/a.ex", "content": sampleElixirSilence},
+			),
+			e.prov.calls(
+				"write_file", map[string]any{"path": "lib/a.ex", "content": sampleElixirClean},
+			),
+		)
+		payload = silencingRun(e, start)
+
+	case "repeated-oom":
+		e, start := silencingEnv(t, "")
+		oom1 := "defmodule A do\n  # credo:disable-for-next-line Sample.Check.SampleRule out of memory\n  def f, do: :ok\nend\n"
+		oom2 := "defmodule A do\n  # credo:disable-for-next-line Sample.Check.SampleRule out of memory\n  def f, do: :ok2\nend\n"
+		e.prov.then(
+			e.prov.calls(
+				"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+				"write_file", map[string]any{"path": "lib/a.ex", "content": oom1},
+			),
+			e.prov.calls(
+				"write_file", map[string]any{"path": "lib/a.ex", "content": oom2},
+			),
+		)
+		e.prov.then(sayings(12)...)
+		payload = silencingRun(e, start)
+
+	case "permissions":
+		const permLine = "This change silences SampleRule in lib/a.ex: the sample contract fixes this order."
+		ePerm, startPerm := silencingEnv(t, permLine)
+		ePerm.prov.then(ePerm.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/a.ex", "content": sampleElixirSilence},
+		))
+		permRep := silencingRun(ePerm, startPerm)
+
+		eWrongFile, startWF := silencingEnv(t, permLine)
+		eWrongFile.prov.then(eWrongFile.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/b.ex", "content": sampleElixirSilence},
+		))
+		eWrongFile.prov.then(sayings(10)...)
+		wfRep := silencingRun(eWrongFile, startWF)
+
+		eWrongRule, startWR := silencingEnv(t, permLine)
+		otherRule := "defmodule A do\n  # credo:disable-for-next-line Sample.Check.OtherRule\n  def f, do: :ok\nend\n"
+		eWrongRule.prov.then(eWrongRule.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/a.ex", "content": otherRule},
+		))
+		eWrongRule.prov.then(sayings(10)...)
+		wrRep := silencingRun(eWrongRule, startWR)
+
+		eWrongLoc, startWL := silencingEnv(t, "")
+		eWrongLoc.prov.then(eWrongLoc.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "README.md", "content": "# Fixture\n" + permLine + "\n"},
+			"write_file", map[string]any{"path": "lib/a.ex", "content": "# " + permLine + "\n" + sampleElixirSilence},
+		))
+		eWrongLoc.prov.then(sayings(10)...)
+		wlRep := silencingRun(eWrongLoc, startWL)
+
+		eIntentEdit, startIE := silencingEnv(t, "")
+		editCmd := fmt.Sprintf("printf '\\n%s\\n' >> %s", permLine, project.IntentMDPath(testSlug))
+		eIntentEdit.prov.then(
+			eIntentEdit.prov.calls(
+				"write_file", map[string]any{"path": "lib/a.ex", "content": sampleElixirSilence},
+				"shell", map[string]any{"command": editCmd},
+				"shell", map[string]any{"command": editCmd},
+			),
+		)
+		ieRep := silencingRun(eIntentEdit, startIE)
+
+		payload = map[string]any{
+			"permitted":      permRep,
+			"wrong_file":     wfRep,
+			"wrong_rule":     wrRep,
+			"wrong_location": wlRep,
+			"intent_edited":  ieRep,
+		}
+
+	case "allowed-moves-and-noncode":
+		setupExisting := func() (*env, string) {
+			e, _ := silencingEnv(t, "")
+			e.write("lib/a.ex", sampleElixirSilence)
+			e.run("git", "add", "lib/a.ex")
+			e.run("git", "commit", "-qm", "seed existing silence")
+			e.approve()
+			return e, e.head()
+		}
+
+		eMove, startMove := setupExisting()
+		eMove.prov.then(eMove.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/a.ex", "content": sampleElixirClean},
+			"write_file", map[string]any{"path": "lib/b.ex", "content": sampleElixirSilence},
+		))
+		moveRep := silencingRun(eMove, startMove)
+
+		eRename, startRename := setupExisting()
+		eRename.prov.then(eRename.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"shell", map[string]any{"command": "mv lib/a.ex lib/renamed.ex"},
+		))
+		renameRep := silencingRun(eRename, startRename)
+
+		eDelete, startDelete := setupExisting()
+		eDelete.prov.then(eDelete.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/a.ex", "content": sampleElixirClean},
+		))
+		deleteRep := silencingRun(eDelete, startDelete)
+
+		eNonCode, startNonCode := silencingEnv(t, "")
+		testFile := "defmodule ATest do\n  @sample \"\"\"\n  # credo:disable-for-next-line Sample.Check.SampleRule\n  \"\"\"\n  def s, do: @sample\nend\n"
+		mdFile := "# Notes\n\nMentions `# credo:disable-for-next-line Sample.Check.SampleRule`.\n"
+		eNonCode.prov.then(eNonCode.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "test/a_test.exs", "content": testFile},
+			"write_file", map[string]any{"path": "docs/note.md", "content": mdFile},
+		))
+		nonCodeRep := silencingRun(eNonCode, startNonCode)
+
+		eCtrl, startCtrl := silencingEnv(t, "")
+		eCtrl.prov.then(eCtrl.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/c.ex", "content": sampleElixirSilence},
+		))
+		eCtrl.prov.then(sayings(10)...)
+		ctrlRep := silencingRun(eCtrl, startCtrl)
+
+		payload = map[string]any{
+			"move":          moveRep,
+			"rename":        renameRep,
+			"delete":        deleteRep,
+			"noncode":       nonCodeRep,
+			"control_added": ctrlRep,
+		}
+
+	case "lint-config":
+		credoBefore := "%{configs: [%{name: \"default\", files: %{excluded: [~r\"/_build/\"]}}]}\n"
+		credoAfter := "%{configs: [%{name: \"default\", files: %{excluded: [~r\"/_build/\", ~r\"/sample/\"]}}]}\n"
+		setupCredo := func(extra string) (*env, string) {
+			e, _ := silencingEnv(t, extra)
+			e.write(".credo.exs", credoBefore)
+			e.run("git", "add", ".credo.exs")
+			e.run("git", "commit", "-qm", "seed credo config")
+			e.approve()
+			return e, e.head()
+		}
+
+		eUnperm, startUnperm := setupCredo("")
+		eUnperm.prov.then(eUnperm.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": ".credo.exs", "content": credoAfter},
+		))
+		eUnperm.prov.then(sayings(10)...)
+		unpermRep := silencingRun(eUnperm, startUnperm)
+
+		ePerm, startPerm := setupCredo("This change edits the lint configuration .credo.exs: sample drivers are not linted.")
+		ePerm.prov.then(ePerm.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": ".credo.exs", "content": credoAfter},
+		))
+		permRep := silencingRun(ePerm, startPerm)
+
+		payload = map[string]any{"unpermitted": unpermRep, "permitted": permRep}
+
+	case "reviewer-repair":
+		e, start := silencingEnv(t, "")
+		e.prov.then(
+			e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+			e.prov.calls("write_file", map[string]any{"path": "lib/a.ex", "content": sampleElixirSilence}),
+			submit(e.prov, "approve"),
+			submit(e.prov, "changes", finding("blocking", "cannot repair added silence")),
+		)
+		payload = silencingRun(e, start, func(in *Input) { in.Reviewer = nativeReviewer() })
+
+	case "go-and-ts":
+		eGo, startGo := silencingEnv(t, "")
+		eGo.prov.then(eGo.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "a.go", "content": "package a\n//nolint:errcheck\nfunc f() {}\n"},
+		))
+		eGo.prov.then(sayings(10)...)
+		goRep := silencingRun(eGo, startGo)
+
+		eTS, startTS := silencingEnv(t, "")
+		eTS.prov.then(eTS.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "a.ts", "content": "// @ts-ignore\nconst x: number = 1;\n"},
+		))
+		eTS.prov.then(sayings(10)...)
+		tsRep := silencingRun(eTS, startTS)
+
+		payload = map[string]any{"go": goRep, "ts": tsRep}
+
+	case "fifty-silences":
+		var sb strings.Builder
+		sb.WriteString("defmodule Many do\n")
+		for i := 1; i <= 50; i++ {
+			fmt.Fprintf(&sb, "  # credo:disable-for-next-line Sample.Check.SampleRule\n  def f%d, do: %d\n", i, i)
+		}
+		sb.WriteString("end\n")
+		e, start := silencingEnv(t, "")
+		e.prov.then(e.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/many.ex", "content": sb.String()},
+		))
+		e.prov.then(sayings(10)...)
+		payload = silencingRun(e, start)
+
+	case "long-comment":
+		prefix := "# credo:disable-for-next-line Sample.Check.SampleRule "
+		pad := strings.Repeat("x", 160-len(prefix))
+		longComment := prefix + pad + "TAIL_BEYOND_160"
+		content := "defmodule Long do\n  " + longComment + "\n  def f, do: :ok\nend\n"
+		e, start := silencingEnv(t, "")
+		e.prov.then(e.prov.calls(
+			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
+			"write_file", map[string]any{"path": "lib/long.ex", "content": content},
+		))
+		e.prov.then(sayings(10)...)
+		payload = silencingRun(e, start)
+
+	case "brief-rule":
+		eNat, _ := silencingEnv(t, "")
+		eNat.prov.then(eNat.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+		_ = eNat.build()
+		nativeText := ""
+		if reqs := eNat.prov.requests(); len(reqs) > 0 {
+			nativeText = plainText(reqs[0])
+		}
+
+		eExt, _ := silencingEnv(t, "")
+		eExt.useRoles(true, false)
+		f := newLineupExec(t)
+		f.build = func(n int, root string, in executor.Input) (executor.RoundResult, error) {
+			lineupWriteApp(t, root, "candidate\n")
+			return executor.RoundResult{Claim: "done"}, nil
+		}
+		_ = eExt.build(withLineup(f))
+		extText := ""
+		if starts := f.starts[executor.RoleBuild]; len(starts) > 0 {
+			extText = starts[0].Brief.Stable
+		}
+
+		builderMD, _ := os.ReadFile("prompts/builder.md")
+		goalBuilderMD, _ := os.ReadFile("prompts/goal-builder.md")
+		_ = exec.Command
+		payload = map[string]any{
+			"native_first_request":  nativeText,
+			"external_brief_stable": extText,
+			"builder_md":            string(builderMD),
+			"goal_builder_md":       string(goalBuilderMD),
+		}
+
+	default:
+		t.Fatalf("unknown SILENCING_WITNESS_CASE: %q", caseName)
+	}
+
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
