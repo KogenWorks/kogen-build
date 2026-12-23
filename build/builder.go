@@ -454,11 +454,24 @@ func (b *Attempt) stageGate(ctx context.Context) (string, bool, error) {
 		return "", false, err
 	}
 	if p.Active == nil {
-		// Every scoped stage is verified: the whole Intent's own gates, review and commit.
+		// Every scoped stage is verified: restore the builder round's staged entries before
+		// the whole Intent's own gates, review and commit start.
+		had := b.roundIndex != ""
+		if err := b.releaseRoundIndex(); err != nil {
+			return "", false, err
+		}
 		if err := b.Save(b.Continuation); err != nil {
 			return "", false, err
 		}
-		return b.verifyAndReview(ctx, true)
+		feedback, landed, err := b.verifyAndReview(ctx, true)
+		if err == nil && !landed && had {
+			snap, serr := b.saveRoundIndex()
+			if serr != nil {
+				return "", false, serr
+			}
+			b.roundIndex = snap
+		}
+		return feedback, landed, err
 	}
 	// The verified milestone and its navigation are durable before the next request.
 	feedback := "Stage " + stage.ID + " passed. Continue the next stage. " + b.State.Navigation()

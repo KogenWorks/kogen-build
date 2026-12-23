@@ -393,11 +393,11 @@ func TestKReviewVerdictStrandSafety(t *testing.T) {
 			return f.calls("shell", map[string]any{"command": "printf 'x\\n' > staged.txt && git add staged.txt"})
 		})
 		only := lastOnly(e, id)
-		eq(t, "eligible", only["eligible"], any(false))
-		contains(t, "why", only["why"].(string), "staged index changed")
-		lacks(t, "why", only["why"].(string), "candidate changed")
+		eq(t, "eligible", only["eligible"], any(true))
+		eq(t, "stage", e.checkpointStage(id), StageReviewOnly)
 		eq(t, "head", e.head(), start)
 		eq(t, "the reviewer's file is left in place", e.read("staged.txt"), "x\n")
+		eq(t, "the reviewer's file is unstaged", e.gitOut("diff", "--cached", "--name-only"), "")
 	})
 
 	t.Run("an explicit resume of a changed or inconsistent stopped candidate names the actual fact", func(t *testing.T) {

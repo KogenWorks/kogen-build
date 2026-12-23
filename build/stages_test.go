@@ -395,3 +395,25 @@ func TestAStagedBuildGivesTheBuilderItsNavigationAndKeepsInstructionsFrozen(t *t
 	contains(t, "review", requestText(reviews[0]), "All scoped stages completed. Continue whole-Intent review.")
 	contains(t, "review", requestText(reviews[0]), "Stage evidence is historical for its recorded tree, not current whole-Intent proof.")
 }
+
+func TestStagedBuildLeavesCommittedIndexCleanAfterBuilderStages(t *testing.T) {
+	t.Parallel()
+	e, _ := stagedEnv(t, []string{"true"})
+	e.write("old-name.txt", "moved\n")
+	e.run("git", "add", "old-name.txt")
+	e.run("git", "commit", "-qm", "add old-name.txt")
+	e.approve()
+	start := e.head()
+	f := e.prov
+	f.then(
+		f.calls("shell", map[string]any{"command": "git mv old-name.txt new-name.txt && echo edited >> new-name.txt"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+		submit(f, "approve"),
+	)
+	a := e.reviewed()
+	if a.exit != 0 || e.head() == start {
+		t.Fatalf("got %d %s want landed commit\n%s", a.exit, a.shown(), a.errs.String())
+	}
+	eq(t, "committed new-name.txt", e.run("git", "show", "HEAD:new-name.txt"), "moved\nedited\n")
+	eq(t, "staged after commit", e.gitOut("diff", "--cached", "--name-only"), "")
+}

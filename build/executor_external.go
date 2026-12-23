@@ -3,6 +3,7 @@ package build
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -185,7 +186,20 @@ func (b *Attempt) diagnosticMessages() []any {
 
 // runRound runs one builder round. An external round's context carries the Session's
 // interrupt as its cause, so the executor can return the interrupt with its own exit code.
-func (b *Attempt) runRound(ctx context.Context, sess executor.Session, in executor.Input) (executor.RoundResult, error) {
+func (b *Attempt) runRound(ctx context.Context, sess executor.Session, in executor.Input) (res executor.RoundResult, err error) {
+	snap, serr := b.saveRoundIndex()
+	if serr != nil {
+		return executor.RoundResult{}, serr
+	}
+	prev := b.roundIndex
+	b.roundIndex = snap
+	defer func() {
+		rerr := b.releaseRoundIndex()
+		b.roundIndex = prev
+		if rerr != nil {
+			err = errors.Join(err, rerr)
+		}
+	}()
 	if b.ext == nil {
 		return sess.Round(ctx, in)
 	}

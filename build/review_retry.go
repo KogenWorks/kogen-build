@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -74,7 +75,16 @@ func (b *Attempt) reviewWithRetry(ctx context.Context, first func() (Approved, e
 	for {
 		b.invalid = nil
 		b.reviewSeen = ""
+		snap, serr := b.saveRoundIndex()
+		if serr != nil {
+			return Approved{}, serr
+		}
 		approved, err := run()
+		rerr := b.restoreRoundIndex(snap)
+		_ = os.Remove(snap)
+		if rerr != nil {
+			return Approved{}, errors.Join(err, rerr)
+		}
 		if err == nil {
 			return approved, nil
 		}
@@ -349,6 +359,98 @@ func (b *Attempt) indexIntact() error {
 		return fmt.Errorf("the staged index changed")
 	}
 	return nil
+}
+
+// saveRoundIndex copies the index as an agent round starts so restoreRoundIndex can put its
+// staged entries back when the round ends, however it ends.
+func (b *Attempt) saveRoundIndex() (string, error) {
+	f, err := os.CreateTemp(b.Run.Dir, "round-index-*")
+	if err != nil {
+		return "", err
+	}
+	snap := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(snap)
+		return "", err
+	}
+	if err := b.repo.SaveIndex(snap); err != nil {
+		_ = os.Remove(snap)
+		return "", err
+	}
+	return snap, nil
+}
+
+// restoreRoundIndex restores the staged entries of the index to snap, leaving working files as
+// the agent left them. If HEAD moved and the index carries changes from that commit, it notes
+// callerIndexMoved before restoring so the moved-base check still stops as head_moved.
+func (b *Attempt) restoreRoundIndex(snap string) error {
+	if snap == "" {
+		return nil
+	}
+	current, err := readBounded(b.GitIndex)
+	if err != nil {
+		return err
+	}
+	original, err := readBounded(snap)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(current, original) {
+		return nil
+	}
+	format, err := b.repo.ObjectFormat()
+	if err == nil && git.StagedEquivalent(current, original, format) {
+		return nil
+	}
+	if head := b.repo.Head(); head != "" && head != b.Start && b.indexMatchesHeadCommit(snap, head) {
+		b.callerIndexMoved = true
+	}
+	return b.repo.RestoreIndex(snap)
+}
+
+// releaseRoundIndex restores and removes the active builder round's saved index snapshot.
+// It is safe to call more than once.
+func (b *Attempt) releaseRoundIndex() error {
+	snap := b.roundIndex
+	b.roundIndex = ""
+	if snap == "" {
+		return nil
+	}
+	defer os.Remove(snap)
+	return b.restoreRoundIndex(snap)
+}
+
+// indexMatchesHeadCommit reports whether the index changed from snap on a path that b.Start..head
+// also changed, with the index holding head's entry for that path. If the index or commit cannot
+// be inspected, it reports true so a caller commit is not silently rebased over.
+func (b *Attempt) indexMatchesHeadCommit(snap, head string) bool {
+	origTree, err := b.indexTree(snap)
+	if err != nil {
+		return true
+	}
+	currTree, err := b.indexTree(b.GitIndex)
+	if err != nil {
+		return true
+	}
+	headChanges, err := b.repo.Changed(b.Start, head)
+	if err != nil {
+		return true
+	}
+	indexChanges, err := b.repo.Changed(origTree, currTree)
+	if err != nil {
+		return true
+	}
+	for _, p := range indexChanges {
+		if !slices.Contains(headChanges, p) {
+			continue
+		}
+		staged, err1 := b.repo.OK("ls-tree", currTree, "--", p)
+		inHead, err2 := b.repo.OK("ls-tree", head, "--", p)
+		if err1 != nil || err2 != nil || staged == inHead {
+			return true
+		}
+	}
+	return false
 }
 
 // reviewOnlyRefusal is why the review-only checkpoint cannot start its fresh review ("" when it

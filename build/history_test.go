@@ -212,11 +212,12 @@ func TestApprovedReplacementIsInPlaceBeforeTheBuilder(t *testing.T) {
 	for _, tc := range []struct {
 		name, command string
 		land          bool
+		wantExtra     string
 	}{
-		{"builder leaves it alone", "cat " + replacedPath + " > " + seenPath, true},
-		{"builder stages the removal of a retired file", "cat " + replacedPath + " > " + seenPath + "; git rm -q retired.txt", true},
-		{"builder changes it", "cat " + replacedPath + " > " + seenPath + "; echo more >> " + replacedPath, false},
-		{"builder stages bytes the candidate lacks", "cat " + replacedPath + " > " + seenPath + "; echo one > extra.txt; git add extra.txt; echo two > extra.txt", false},
+		{"builder leaves it alone", "cat " + replacedPath + " > " + seenPath, true, ""},
+		{"builder stages the removal of a retired file", "cat " + replacedPath + " > " + seenPath + "; git rm -q retired.txt", true, ""},
+		{"builder changes it", "cat " + replacedPath + " > " + seenPath + "; echo more >> " + replacedPath, false, ""},
+		{"builder stages bytes the candidate lacks", "cat " + replacedPath + " > " + seenPath + "; echo one > extra.txt; git add extra.txt; echo two > extra.txt", true, "two\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := historyCandidateEnv(t)
@@ -259,6 +260,9 @@ func TestApprovedReplacementIsInPlaceBeforeTheBuilder(t *testing.T) {
 				t.Fatalf("got %d %s want landed commit\n%s", r.exit, r.shown(), r.errs)
 			}
 			eq(t, "replacement", e.run("git", "show", "HEAD:"+replacedPath), "Feature: edited\n")
+			if tc.wantExtra != "" {
+				eq(t, "committed extra.txt", e.run("git", "show", "HEAD:extra.txt"), tc.wantExtra)
+			}
 		})
 	}
 }

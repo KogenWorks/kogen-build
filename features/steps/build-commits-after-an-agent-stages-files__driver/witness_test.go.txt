@@ -1,0 +1,193 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+)
+
+// The witness runs one Build with the scripted provider and the native builder and reviewer,
+// as the plan in STAGING_PLAN says, and writes what it saw to STAGING_REPORT. The step file
+// judges it.
+
+type stagingPlan struct {
+	Case    string
+	Command string // the shell command the builder or the reviewer runs
+}
+
+// stagingLine runs fire once, when the Build writes a line that holds mark.
+type stagingLine struct {
+	io.Writer
+	mark  string
+	fire  func()
+	fired bool
+}
+
+func (w *stagingLine) Write(p []byte) (int, error) {
+	if !w.fired && strings.Contains(string(p), w.mark) {
+		w.fired = true
+		w.fire()
+	}
+	return w.Writer.Write(p)
+}
+
+// stagingProtected is a project whose Intent has one protected replacement and that tracks
+// old-name.txt; staged adds a two-stage plan.
+func stagingProtected(t *testing.T, staged bool) *env {
+	const replaced = ".kogen/intents/other/acceptance.feature"
+	e, _ := historyCandidateEnv(t)
+	cfg, err := project.LoadConfig(e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Protect = []string{replaced}
+	e.writeConfig(cfg)
+	e.write("old-name.txt", "moved\n")
+	e.run("git", "add", "old-name.txt")
+	e.run("git", "commit", "-qam", "protect history")
+	proposal, err := json.Marshal([]map[string]any{{"path": replaced, "before": []byte("Feature: other\n"), "after": []byte("Feature: edited\n")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.write(project.IntentDir(testSlug)+"/protected-changes.json", string(proposal))
+	if staged {
+		md := project.IntentMDPath(testSlug)
+		e.write(md, e.read(md)+stagePlanText([]string{"true"}))
+	}
+	e.approve()
+	a, err := project.ReadApproval(e.root, testSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ProtectedDiffSHA256 = sha(proposal)
+	if err := project.WriteApproval(e.root, *a); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// stagingAdvance puts an unrelated commit on the destination branch without touching the
+// checkout or its index, and returns it.
+func stagingAdvance(t *testing.T, e *env, start string) string {
+	index := filepath.Join(t.TempDir(), "index")
+	git := func(stdin string, args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = e.root
+		cmd.Env = append(append([]string{}, e.git...), "GIT_INDEX_FILE="+index)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Errorf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("", "read-tree", start)
+	blob := git("upstream\n", "hash-object", "-w", "--stdin")
+	git("", "update-index", "--add", "--cacheinfo", "100644,"+blob+",upstream.txt")
+	dest := git("", "commit-tree", git("", "write-tree"), "-p", start, "-m", "Unrelated destination commit")
+	git("", "update-ref", "refs/heads/main", dest, start)
+	return dest
+}
+
+func TestBuildCommitsAfterAnAgentStagesFilesWitness(t *testing.T) {
+	var plan stagingPlan
+	if err := json.Unmarshal([]byte(os.Getenv("STAGING_PLAN")), &plan); err != nil {
+		t.Fatal(err)
+	}
+	var e *env
+	switch plan.Case {
+	case "builder", "reviewer", "foreign":
+		e = stagingProtected(t, false)
+	case "staged plan":
+		e = stagingProtected(t, true)
+	default:
+		e = newEnv(t)
+	}
+	f := e.prov
+	shell := func(command string) handler { return f.calls("shell", map[string]any{"command": command}) }
+	app := f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"})
+	seen := filepath.Join(e.aux, "review-staged")
+	dest := ""
+	start := e.head()
+	switch plan.Case {
+	case "builder", "foreign":
+		f.then(shell(plan.Command), submit(f, "approve"), submit(f, "approve"))
+	case "reviewer":
+		f.then(app, f.calls("shell", map[string]any{"command": plan.Command},
+			"submit_review", map[string]any{"verdict": "approve", "findings": []any{}}), submit(f, "approve"))
+	case "staged plan":
+		f.then(shell(plan.Command), app, submit(f, "approve"), submit(f, "approve"))
+	case "no verdict":
+		f.then(app, shell(plan.Command), prose("a"), prose("b"), submit(f, "approve"))
+	case "user":
+		e.write(".kogen/intents/staged/draft.md", "draft\n")
+		e.run("git", "add", ".kogen/intents/staged/draft.md")
+		f.then(shell(plan.Command), shell("git diff --cached --name-only > '"+seen+"'"),
+			submit(f, "changes", finding("blocking", "app.txt is wrong")))
+	case "moved destination":
+		f.then(func(w http.ResponseWriter, r *http.Request) {
+			dest = stagingAdvance(t, e, start)
+			shell(plan.Command)(w, r)
+		}, submit(f, "approve"), submit(f, "approve"))
+	default:
+		t.Fatalf("unknown case %q", plan.Case)
+	}
+
+	e.credentials()
+	s, out, errs := e.session()
+	if plan.Case == "foreign" {
+		// After the last round: the Build says it is committing, and someone else stages a file.
+		s.Stderr = &stagingLine{Writer: errs, mark: "kogen: committing", fire: func() {
+			blob := e.gitOut("hash-object", "-w", "README.md")
+			e.run("git", "update-index", "--add", "--cacheinfo", "100644,"+blob+",stranger.txt")
+		}}
+	}
+	in := Input{Deps: e.deps(), Project: e.root, Slug: testSlug}
+	useRealReviewer(&in)
+	a := &attempt{s: s, out: out, errs: errs, e: e}
+	a.exit, a.err = Build(context.Background(), s, in)
+
+	failure := ""
+	if a.err != nil {
+		failure = a.err.Error()
+	}
+	read := func(path string) string {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "(absent)"
+		}
+		return string(data)
+	}
+	files := map[string]string{}
+	for _, path := range strings.Fields(e.gitOut("ls-tree", "-r", "--name-only", "HEAD")) {
+		files[path] = e.run("git", "show", "HEAD:"+path)
+	}
+	// A stop on an internal error writes no result, so the reviews are counted in the run log.
+	reviews := 0
+	for _, id := range e.runIDs() {
+		reviews += len(eventsNamed(e.events(id), "review"))
+	}
+	report := map[string]any{
+		"exit": a.exit, "error": failure, "shown": a.shown() + errs.String(),
+		"commits": e.gitOut("rev-list", "--count", start+"..HEAD"), "parent": e.gitOut("log", "-1", "--format=%P"),
+		"start": start, "destination": dest, "files": files, "reviews": reviews,
+		"staged":        strings.Fields(e.gitOut("diff", "--cached", "--name-only")),
+		"review_staged": strings.Fields(strings.ReplaceAll(read(seen), "(absent)", "never-recorded")),
+		"extra":         read(filepath.Join(e.root, "extra.txt")),
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("STAGING_REPORT"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

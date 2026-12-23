@@ -11,6 +11,11 @@ func (b *Attempt) rebaseActive() error {
 	if err := b.approvalIntact(); err != nil {
 		return err
 	}
+	if b.callerIndexMoved {
+		if moved := b.headIntact(); moved != nil {
+			return moved
+		}
+	}
 	if err := b.indexIntact(); err != nil {
 		if err.Error() == "the staged index changed" {
 			if moved := b.headIntact(); moved != nil {
