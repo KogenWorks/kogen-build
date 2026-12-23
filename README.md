@@ -2,14 +2,14 @@
 
 Kogen's implementation workflow: `kogen intent build`, `resume` and `recover`.
 
-It is a component of [Kogen](https://github.com/KogenAI/kogen), which pins an exact version of it and assembles the `kogen` program.
+It is a component of [Kogen](https://github.com/KogenWorks/kogen), which pins an exact version of it and assembles the `kogen` program.
 
 ## Standalone developer Build command
 
 Clone the repository and enter it:
 
 ```sh
-git clone https://github.com/KogenAI/kogen-build.git
+git clone https://github.com/KogenWorks/kogen-build.git
 cd kogen-build
 ```
 
