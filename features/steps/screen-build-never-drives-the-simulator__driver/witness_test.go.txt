@@ -1,0 +1,249 @@
+package build
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	gitpkg "github.com/KogenAI/kogen-coordinator/git"
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-executor/executor"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+// The witness runs one Build of a made-up project with a stand-in builder, reviewer and
+// acceptance command over the plan in SCREEN_PLAN and writes what it saw to SCREEN_REPORT.
+// The step file judges it. No model and no simulator runs.
+
+type screenPlan struct {
+	Script     string   // scripts/screen at the start commit: "executable", "plain" or "none"
+	References []string // capture names of the Intent's design references
+	StepFile   bool     // the Acceptance list names a step file
+	Recorded   bool     // the approval records a result for every scenario
+	Base       string   // acceptance on the start commit: "passes", "fails Second" or "does not run"
+	Rounds     []string // app.txt after each builder round; the last one repeats
+	Edit       string   // a path the builder writes
+	ReviewEdit string   // a path the review writes
+}
+
+type screenReviewer struct {
+	approveWithoutReview
+	edit func()
+}
+
+func (r screenReviewer) Review(ctx context.Context, b *Attempt, pass verify.Pass) (Approved, error) {
+	approved, err := r.approveWithoutReview.Review(ctx, b, pass)
+	if r.edit != nil {
+		r.edit()
+	}
+	return approved, err
+}
+
+// screenResults is a report of testFeature with every scenario passed but the named ones.
+func screenResults(t *testing.T, failed ...string) string {
+	t.Helper()
+	feature := project.FeaturePath(testSlug)
+	scenarios, err := project.ParseGherkin(testFeature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []obj{documentMessage(feature, scenarios)}
+	for i, s := range scenarios {
+		status := "PASSED"
+		for _, name := range failed {
+			if name == s.Name {
+				status = "FAILED"
+			}
+		}
+		events = append(events, caseMessages(s, i+1, feature, statuses(repeat(status, len(s.Steps))...))...)
+	}
+	var out strings.Builder
+	for _, e := range events {
+		out.WriteString(jsonText(e) + "\n")
+	}
+	return out.String()
+}
+
+func TestScreenBuildNeverDrivesTheSimulatorWitness(t *testing.T) {
+	var plan screenPlan
+	if err := json.Unmarshal([]byte(os.Getenv("SCREEN_PLAN")), &plan); err != nil {
+		t.Fatal(err)
+	}
+	var aux string
+	e := newEnv(t, func(cfg *project.Config) {
+		aux = filepath.Dir(cfg.Acceptance.Run)
+		cfg.Acceptance.Run = filepath.Join(aux, "screen-accept.sh")
+	})
+	quote := func(p string) string { return "'" + p + "'" }
+	runs := filepath.Join(aux, "runs.log")
+	green, second, all := filepath.Join(aux, "green.ndjson"), filepath.Join(aux, "second.ndjson"), filepath.Join(aux, "all.ndjson")
+	writeFile(t, green, screenResults(t), 0o644)
+	writeFile(t, second, screenResults(t, "Second"), 0o644)
+	writeFile(t, all, screenResults(t, "First", "Second"), 0o644)
+	base := ""
+	switch plan.Base {
+	case "fails Second":
+		base = "cp " + quote(second) + " \"$KOGEN_ACCEPTANCE_REPORT\"; exit 1"
+	case "does not run":
+		base = "exit 7"
+	default:
+		base = ":"
+	}
+	writeFile(t, filepath.Join(aux, "screen-accept.sh"), "#!/bin/sh\n"+
+		"app=$(cat app.txt)\nline=$app\n"+
+		"test -f "+project.FeaturePath(testSlug)+" && line=\"$line feature\"\n"+
+		"test -f "+stepsFile+" && line=\"$line steps\"\n"+
+		"test -f added.txt && line=\"$line added\"\n"+
+		"echo \"$line\" >> "+quote(runs)+"\n"+
+		"if [ \"$app\" = red ]; then cp "+quote(all)+" \"$KOGEN_ACCEPTANCE_REPORT\"; exit 1; fi\n"+
+		"if [ \"$app\" = baseline ]; then "+base+"; fi\n"+
+		"cp "+quote(green)+" \"$KOGEN_ACCEPTANCE_REPORT\"\n", 0o755)
+
+	// Files the start commit holds.
+	committed := map[string]os.FileMode{"features/support/world.js": 0o644, "features/steps/existing_steps.js": 0o644}
+	switch plan.Script {
+	case "executable":
+		committed["scripts/screen"] = 0o755
+	case "plain":
+		committed["scripts/screen"] = 0o644
+	}
+	for path, mode := range committed {
+		writeFile(t, filepath.Join(e.root, path), "// as committed\n", mode)
+		e.run("git", "add", path)
+	}
+
+	intent := e.read(project.IntentMDPath(testSlug))
+	if !plan.StepFile {
+		intent = strings.Replace(intent, "- "+stepsFile+"\n", "", 1)
+		if err := os.Remove(filepath.Join(e.root, stepsFile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pictures := map[string]string{}
+	if len(plan.References) > 0 {
+		var entries []map[string]string
+		for _, capture := range plan.References {
+			file, data := "approved-"+capture, "picture of "+capture
+			sum := sha256.Sum256([]byte(data))
+			pictures[capture] = filepath.Join(e.root, ".kogen/local/knowledge/cited", file)
+			writeFile(t, pictures[capture], data, 0o644)
+			entries = append(entries, map[string]string{"file": file, "sha256": hex.EncodeToString(sum[:]), "governs": "The whole screen.", "capture": capture})
+		}
+		block, err := json.MarshalIndent(entries, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		intent = strings.Replace(intent, "## Tests\n", "```kogen-design-reference\n"+string(block)+"\n```\n\n## Tests\n", 1)
+	}
+	e.write(project.IntentMDPath(testSlug), intent)
+	e.useExecutor("") // commits the staged files with the lineup and approves
+
+	if plan.Recorded {
+		screenRecord(t, e)
+	}
+
+	// The output folders of the opening message's script lines, as the builder finds them.
+	folders := map[string]bool{}
+	var x *fakeExecutor
+	x = newFakeExecutor(t, func(n int, ctx context.Context, root string, in executor.Input) (executor.RoundResult, error) {
+		for _, line := range strings.Split(x.tasks[0].Brief.Stable+x.tasks[0].Brief.Dynamic, "\n") {
+			if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "scripts/screen" {
+				info, err := os.Stat(fields[len(fields)-1])
+				folders[fields[len(fields)-1]] = err == nil && info.IsDir()
+			}
+		}
+		app := "candidate"
+		if len(plan.Rounds) > 0 {
+			app = plan.Rounds[min(n, len(plan.Rounds))-1]
+		}
+		writeFile(t, filepath.Join(root, "app.txt"), app+"\n", 0o644)
+		writeFile(t, filepath.Join(root, "added.txt"), "added by the builder\n", 0o644)
+		if plan.Edit != "" {
+			writeFile(t, filepath.Join(root, plan.Edit), "// written by the builder\n", 0o644)
+		}
+		return executor.RoundResult{Ending: executor.EndFinish, Claim: "done"}, nil
+	})
+	start := e.head()
+	a := e.build(func(in *Input) {
+		in.External = func(project.Role) (executor.Executor, error) { return x, nil }
+		reviewer := screenReviewer{}
+		if plan.ReviewEdit != "" {
+			reviewer.edit = func() { e.write(plan.ReviewEdit, "// written by the review\n") }
+		}
+		in.Reviewer = reviewer
+	})
+	if len(x.tasks) == 0 {
+		t.Fatalf("the builder never started: exit %d\n%s\n%s", a.exit, a.shown(), a.errs)
+	}
+	id := e.onlyRun()
+	log, _ := os.ReadFile(runs)
+	var events []map[string]string
+	for _, ev := range e.events(id) {
+		name, _ := ev["event"].(string)
+		green, _ := ev["green"].(bool)
+		if name == "pass" && green {
+			name = "green pass"
+		}
+		events = append(events, map[string]string{"name": name, "text": jsonText(ev)})
+	}
+	var changed []string
+	if e.head() != start {
+		changed = strings.Fields(e.gitOut("diff", "--name-only", start, "HEAD"))
+	}
+	out, err := json.Marshal(map[string]any{
+		"exit": a.exit, "shown": a.shown(), "start": start, "root": e.root,
+		"commits": e.gitOut("rev-list", "--count", start+"..HEAD"), "changed": changed,
+		"opening": x.tasks[0].Brief.Stable + x.tasks[0].Brief.Dynamic, "pictures": pictures, "folders": folders,
+		"runs": strings.Split(strings.TrimSpace(string(log)), "\n"), "events": events,
+		"acceptance": filepath.Join(aux, "screen-accept.sh"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("SCREEN_REPORT"), out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// screenRecord makes the approval one that records scenario results: the readiness evidence of
+// the approved package, written by the verification library itself, with every scenario failed.
+func screenRecord(t *testing.T, e *env) {
+	t.Helper()
+	cfg, err := project.LoadConfig(e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, scenarios, err := project.CheckIntent(e.root, testSlug, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := project.Baseline(e.root, testSlug, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := e.session()
+	rd := &verify.Readiness{Root: e.root, Config: cfg}
+	tree, err := gitpkg.New(e.root, s.Env).Tree(e.head(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var results []verify.ScenarioResult
+	for _, sc := range scenarios {
+		r := verify.ScenarioRecord(sc)
+		r.Status, r.Phase, r.UnexercisedSteps = "failed", "assertion", []verify.StepRecord{}
+		results = append(results, r)
+	}
+	ready := &verify.Ready{Intent: intent, Model: intent.Model, Scenarios: results, AcceptanceExit: 1,
+		Baseline: baseline, SHA256: project.Hash(e.root, baseline), Head: e.head(), CandidateTree: tree}
+	if err := rd.RecordPass(s, testSlug, ready); err != nil {
+		t.Fatal(err)
+	}
+	if rd.Cached(s, testSlug) == nil {
+		t.Fatal("the fixture's recorded scenario results are not readable")
+	}
+}

@@ -185,7 +185,7 @@ func (b *Attempt) loadProtectedAuthority(a *project.Approval) error {
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(paths, b.Baseline) || project.Hash(root, paths) != a.SHA256 || git.New(root, nil).Head() != b.Start || a.Base != b.Start {
+	if !slices.Equal(paths, b.projectBaseline()) || project.Hash(root, paths) != a.SHA256 || git.New(root, nil).Head() != b.Start || a.Base != b.Start {
 		return fmt.Errorf("retained checkout does not match the original approval")
 	}
 	for _, p := range paths {
@@ -252,6 +252,9 @@ func (b *Attempt) protectedIntact(requireExact bool) error {
 	}
 	exact := true
 	for _, p := range b.Baseline {
+		if b.retiredDeletion(p) {
+			continue
+		}
 		mode, err := protectedMode(b.Root, p)
 		if err != nil || mode != b.ProtectedTransition.Modes[p] {
 			return fmt.Errorf("protected path or mode changed at %q", p)
@@ -352,7 +355,7 @@ func (b *Attempt) protectedTree(tree string) error {
 		return err
 	}
 	for _, p := range changed {
-		if _, ok := b.protected.replacements[p]; !ok && slices.Contains(b.Baseline, p) {
+		if _, ok := b.protected.replacements[p]; !ok && slices.Contains(b.Baseline, p) && !b.retiredDeletion(p) {
 			return fmt.Errorf("landing tree changes unrelated protected path %q", p)
 		}
 	}

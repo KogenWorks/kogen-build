@@ -79,6 +79,7 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `git.Repo.Dir` | TestNewMakesARepoWithoutChecking, TestOpenFindsTheCheckoutRoot |
 | `git.Repo.Head` | TestCommitFailureLeavesHeadAndTheIndexRestorable, TestCommitLandsTheReviewedTree, TestCommitUndoesACommitAHookChanged, TestHeadAndResolve, TestTreeIsTheCandidate |
 | `git.Repo.IndexPath` | TestIndexCustody |
+| `git.Repo.MaterializeOnBase` | TestMaterializeOnBaseHoldsTheTreeAlone |
 | `git.Repo.OK` | TestOKReturnsTheStdoutOfASuccessfulCommand |
 | `git.Repo.ObjectFormat` | TestObjectFormat, TestStagedEquivalentIgnoresOnlyTheStatCache |
 | `git.Repo.OperationInProgress` | TestOperationInProgress |
@@ -93,6 +94,8 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `project.Acceptance` | TestConfigJSONIsTheCheckpointFormat, TestLoadConfigReadsTheProjectConfiguration |
 | `project.Acceptance.Run` | TestConfigJSONIsTheCheckpointFormat, TestLoadConfigDefaults, TestLoadConfigReadsTheProjectConfiguration |
 | `project.Acceptance.StepsDir` | TestConfigJSONIsTheCheckpointFormat, TestLoadConfigDefaults, TestLoadConfigReadsTheProjectConfiguration |
+| `project.Acceptance.Timeout` | TestConfigJSONIsTheCheckpointFormat |
+| `project.Acceptance.TimeoutExplicit` | TestConfigJSONIsTheCheckpointFormat |
 | `project.Approval` | TestReadApproval |
 | `project.Approval.Base` | TestReadApproval |
 | `project.Approval.SHA256` | TestReadApproval |
@@ -677,13 +680,17 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `verify.Pass.Tree` | TestPassJSON, TestPassValid, TestVerifyExcludedIntents, TestVerifyGreenPass, TestVerifyIntactRefusal, TestVerifyMovedFiles, TestVerifyRepoDefault |
 | `verify.Pass.Valid` | TestPassValid, TestVerifyGreenPass |
 | `verify.Readiness` | TestReadinessSetup |
+| `verify.Readiness.Cached` | TestReadinessCachedWithoutEvidence |
 | `verify.Readiness.Config` | TestReadinessSetup |
 | `verify.Readiness.Log` | TestReadinessSetup |
 | `verify.Readiness.Repo` | TestReadinessSetup |
 | `verify.Readiness.Root` | TestReadinessSetup |
 | `verify.Readiness.Setup` | TestReadinessSetup |
 | `verify.Readiness.Tools` | TestReadinessSetup |
+| `verify.Ready` | TestReadinessCachedWithoutEvidence |
+| `verify.Ready.Scenarios` | TestReadinessCachedWithoutEvidence |
 | `verify.RequireTools` | TestRequireTools |
+| `verify.RunAcceptance` | TestRunAcceptanceAlone |
 | `verify.RunWatched` | TestRunWatched |
 | `verify.ScenarioResult.Detail` | TestVerifyFailedAcceptance, TestVerifyGreenPass |
 | `verify.ScenarioResult.Line` | TestPassComplete, TestVerifyFailedAcceptance, TestVerifyGreenPass |

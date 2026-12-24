@@ -166,7 +166,7 @@ func validCheckpointState(s *State, doc *Checkpoint) bool {
 	if r := s.ReviewRetry; r != nil && r.Tree == "" {
 		return false
 	}
-	if !validBaseline(s) {
+	if !validBaseline(s) || !validScreen(s) {
 		return false
 	}
 	if s.Baseline == nil || !slices.Contains(s.Baseline, project.ConfigPath) || s.BaselineDigests == nil {

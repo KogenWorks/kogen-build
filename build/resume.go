@@ -272,7 +272,7 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 		}
 	} else {
 		for _, p := range b.Baseline {
-			if fileDigest(root, p) != b.BaselineDigests[p] {
+			if b.baselineFileChanged(root, p) {
 				return refuse(id, "baseline changed: "+p, "")
 			}
 		}
@@ -284,7 +284,7 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 		if err != nil {
 			return err
 		}
-		if !sameConfig(cfg, b.Config) || !slices.Equal(baseline, b.Baseline) {
+		if !sameConfig(cfg, b.Config) || !slices.Equal(baseline, b.projectBaseline()) {
 			return refuse(id, "baseline/configuration changed", "")
 		}
 		b.captureApproved()

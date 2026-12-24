@@ -102,6 +102,10 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 		b.Repairs++
 		return pass, false, withNotice(editedNotice, b.PassFeedback(pass, "finish")), nil
 	}
+	// A screen Build's first green pass: the acceptance runs on the start commit before Review.
+	if err := b.runStartAcceptance(ctx); err != nil {
+		return verify.Pass{}, false, "", err
+	}
 	if builderPass {
 		if feedback := b.askComparison(pass); feedback != "" {
 			return pass, false, feedback, nil

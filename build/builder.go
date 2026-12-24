@@ -66,6 +66,11 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	}
 	var baseline []string
 	for _, p := range b.builderProtected() {
+		// A screen Build protects files the Intent retires only against edits. Listing one here
+		// would tell the builder that deleting it stops the Build.
+		if b.Screen != nil && slices.Contains(b.Screen.Retired, p) {
+			continue
+		}
 		baseline = append(baseline, "- "+p)
 	}
 	transition := ""
@@ -83,6 +88,11 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	acceptanceLine := "acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n\n"
 	if b.pureRemoval() {
 		acceptanceLine = "acceptance: none for this Intent (verified by ## One-time proofs)\n\n"
+	}
+	if b.Screen != nil {
+		if acceptanceLine, err = b.screenSection(); err != nil {
+			return executor.Brief{}, err
+		}
 	}
 	notice := reuseExistingTestsNotice
 	if b.ext == nil {

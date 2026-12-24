@@ -78,6 +78,46 @@ func retirementSentences(text string) (map[string]bool, map[string]bool, map[str
 	return owners, files, scenarios
 }
 
+// intentSlugs are the slugs of the Intent folders among paths, longest first: the longest
+// matching owner wins for legacy names where slugs overlap.
+func intentSlugs(paths []string) []string {
+	var slugs []string
+	for _, p := range paths {
+		if rest, ok := strings.CutPrefix(p, ".kogen/intents/"); ok {
+			if slug, _, ok := strings.Cut(rest, "/"); ok && !slices.Contains(slugs, slug) {
+				slugs = append(slugs, slug)
+			}
+		}
+	}
+	slices.SortStableFunc(slugs, func(a, c string) int { return len(c) - len(a) })
+	return slugs
+}
+
+// historicalOwner is the Intent other than own that owns path p, "" when none does.
+func historicalOwner(slugs []string, own, p string) string {
+	if rest, ok := strings.CutPrefix(p, ".kogen/intents/"); ok {
+		slug, _, _ := strings.Cut(rest, "/")
+		if slug != own {
+			return slug
+		}
+		return ""
+	}
+	rest, ok := strings.CutPrefix(p, "features/steps/")
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(rest, "/")
+	for _, slug := range slugs {
+		if strings.HasPrefix(name, slug+"__") || strings.HasPrefix(name, strings.ReplaceAll(slug, "-", "_")+"_") {
+			if slug == own {
+				return ""
+			}
+			return slug
+		}
+	}
+	return ""
+}
+
 // historicalChanges compares the start and candidate trees, returning refused changes and actual retired deletions.
 func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string]string, error) {
 	changed, err := b.repo.Changed(b.Start, tree)
@@ -93,46 +133,15 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 		return nil, nil, nil, err
 	}
 	tracked, present := map[string]bool{}, map[string]bool{}
-	var slugs []string
 	for _, p := range strings.Split(listing, "\x00") {
-		if p == "" {
-			continue
-		}
-		tracked[p] = true
-		if rest, ok := strings.CutPrefix(p, ".kogen/intents/"); ok {
-			if slug, _, ok := strings.Cut(rest, "/"); ok && !slices.Contains(slugs, slug) {
-				slugs = append(slugs, slug)
-			}
+		if p != "" {
+			tracked[p] = true
 		}
 	}
 	for _, p := range strings.Split(candidate, "\x00") {
 		present[p] = true
 	}
-	// Longest matching owner wins for legacy names where slugs overlap.
-	slices.SortFunc(slugs, func(a, c string) int { return len(c) - len(a) })
-	ownerOf := func(p string) string {
-		if rest, ok := strings.CutPrefix(p, ".kogen/intents/"); ok {
-			slug, _, _ := strings.Cut(rest, "/")
-			if slug != b.Slug {
-				return slug
-			}
-			return ""
-		}
-		rest, ok := strings.CutPrefix(p, "features/steps/")
-		if !ok {
-			return ""
-		}
-		name, _, _ := strings.Cut(rest, "/")
-		for _, slug := range slugs {
-			if strings.HasPrefix(name, slug+"__") || strings.HasPrefix(name, strings.ReplaceAll(slug, "-", "_")+"_") {
-				if slug == b.Slug {
-					return ""
-				}
-				return slug
-			}
-		}
-		return ""
-	}
+	slugs := intentSlugs(strings.Split(listing, "\x00"))
 	owners, files, scenarios := retirementSentences(b.IntentText)
 	if err := b.retiredScenarioFiles(tracked, scenarios, files); err != nil {
 		return nil, nil, nil, err
@@ -140,7 +149,7 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 	var refused, retired []string
 	identities := map[string]string{}
 	for _, p := range changed {
-		owner := ownerOf(p)
+		owner := historicalOwner(slugs, b.Slug, p)
 		if owner == "" || !tracked[p] {
 			continue
 		}

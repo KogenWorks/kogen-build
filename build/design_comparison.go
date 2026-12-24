@@ -58,6 +58,11 @@ func designReferences(text string) []designReference {
 	return out
 }
 
+// citedPath is where the checkout holds the approved picture a design reference cites.
+func (b *Attempt) citedPath(file string) string {
+	return filepath.Join(b.Root, ".kogen/local/knowledge/cited", file)
+}
+
 // designPair is an approved picture and the kept capture it is compared with.
 type designPair struct {
 	Picture string `json:"picture"`
@@ -80,7 +85,7 @@ func (b *Attempt) designPairs(pass verify.Pass) []designPair {
 	var pairs []designPair
 	for _, r := range designReferences(b.IntentText) {
 		if capture, ok := kept[r.Capture]; ok {
-			pairs = append(pairs, designPair{Picture: filepath.Join(b.Root, ".kogen/local/knowledge/cited", r.File), Capture: capture})
+			pairs = append(pairs, designPair{Picture: b.citedPath(r.File), Capture: capture})
 		}
 	}
 	return pairs

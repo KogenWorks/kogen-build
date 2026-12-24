@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-loop/sys"
@@ -119,6 +120,10 @@ func TestLoadConfigErrors(t *testing.T) {
 // build/state.go compares two configurations by that JSON, so the keys, the omitted role
 // fields and the round trip are the format of persisted state.
 func TestConfigJSONIsTheCheckpointFormat(t *testing.T) {
+	// build/screen.go bounds its run on the start commit by an explicit acceptance timeout.
+	var _ time.Duration = project.Acceptance{}.Timeout
+	var _ bool = project.Acceptance{}.TimeoutExplicit
+
 	cfg := &project.Config{
 		Setup:      []string{"s"},
 		Fix:        []string{"f"},

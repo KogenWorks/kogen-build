@@ -438,6 +438,9 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if studio != nil {
 		b.StudioRules = studio.receipt
 	}
+	if err := b.openScreen(); err != nil {
+		return err
+	}
 	if err := b.captureProtectedOrigin(approval); err != nil {
 		return protectedRefusal(err)
 	}
@@ -598,7 +601,7 @@ func (b *Attempt) baselineDiff() (all, changed, added []string, err error) {
 		return nil, nil, nil, err
 	}
 	for _, p := range b.Baseline {
-		if fileDigest(b.Root, p) != b.BaselineDigests[p] {
+		if b.baselineFileChanged(b.Root, p) {
 			changed = append(changed, p)
 		}
 	}

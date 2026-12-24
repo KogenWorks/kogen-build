@@ -291,7 +291,8 @@ func (r *recovery) run() error {
 	}
 	var paths []string
 	for _, p := range changed {
-		if slices.Contains(b.Baseline, p) {
+		// The deletion of a retired file is implementation work, cleared like the rest.
+		if slices.Contains(b.Baseline, p) && !b.retiredDeletion(p) {
 			continue
 		}
 		skip := false
@@ -598,7 +599,7 @@ func (r *recovery) validate() error {
 		return err
 	}
 	for _, p := range b.Baseline {
-		if err := require(fileDigest(r.root, p) == b.BaselineDigests[p], "protected baseline changed: "+p); err != nil {
+		if err := require(!b.baselineFileChanged(r.root, p), "protected baseline changed: "+p); err != nil {
 			return err
 		}
 	}
@@ -610,7 +611,7 @@ func (r *recovery) validate() error {
 	if err != nil {
 		return err
 	}
-	if err := require(sameConfig(cfg, b.Config) && slices.Equal(baseline, b.Baseline), "protected baseline/configuration changed"); err != nil {
+	if err := require(sameConfig(cfg, b.Config) && slices.Equal(baseline, b.projectBaseline()), "protected baseline/configuration changed"); err != nil {
 		return err
 	}
 	tree, err := snapshotTree(r.repo, b.Start, nil)

@@ -25,6 +25,10 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	if err := b.s.Err(); err != nil {
 		return false, err
 	}
+	// No route commits while a screen Build still owes the run on its start commit.
+	if err := b.runStartAcceptance(ctx); err != nil {
+		return false, err
+	}
 	if err := b.BaselineIntact(); err != nil {
 		return false, err
 	}
