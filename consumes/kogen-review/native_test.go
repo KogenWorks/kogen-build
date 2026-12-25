@@ -586,10 +586,10 @@ func TestToolsOfAReviewAreTheCallersNativeTools(t *testing.T) {
 }
 
 // TestIntentFieldsMakeTheReviewersAuthority pins what each field of review.Intent does: Text and
-// Slug (its acceptance feature is read from the checkout) are the authority the reviewer reads,
-// Source is stated in it and its custody is validated before each tool call, Role is the review
-// model of its requests, and Plan is told to the reviewer as the caller's staged-plan message;
-// Approval acts for an external review (see the external tests).
+// Slug (its acceptance feature, when it has one, is read from the checkout) are the authority the
+// reviewer reads, Source is stated in it and its custody is validated before each tool call, Role
+// is the review model of its requests, and Plan is told to the reviewer as the caller's
+// staged-plan message; Approval acts for an external review (see the external tests).
 func TestIntentFieldsMakeTheReviewersAuthority(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -630,12 +630,17 @@ func TestIntentFieldsMakeTheReviewersAuthority(t *testing.T) {
 	})
 	deepEq(t, "review.Evidence.Diagnostic untouched", in.Evidence.Diagnostic, []any{map[string]any{"role": "user", "content": "frozen caller diagnostic"}})
 
-	// A slug whose acceptance feature is not in the checkout cannot be reviewed.
+	// A slug whose acceptance feature is not in the checkout is a pure removal: it is reviewed and
+	// the authority says it has no acceptance scenarios.
 	in = f.input()
 	in.Intent.Slug = "absent"
 	env = newEnv(t, f)
-	if _, err := (review.Independent{}).Review(context.Background(), in, env); err == nil {
-		t.Error("review.Intent.Slug: a review of an Intent without a feature in the checkout did not fail")
+	env.answers = []*provider.Response{submitReview(`{"verdict":"approve","findings":[]}`)}
+	if _, err := (review.Independent{}).Review(context.Background(), in, env); err != nil {
+		t.Fatalf("review.Intent.Slug: a review of an Intent without a feature in the checkout: got %v, want success", err)
+	}
+	if want := "This Intent has no acceptance scenarios"; !strings.Contains(env.prepares[0].material.Authority, want) {
+		t.Errorf("review.Intent.Slug: got authority %q, want it to contain %q", env.prepares[0].material.Authority, want)
 	}
 }
 

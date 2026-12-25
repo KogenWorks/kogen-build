@@ -40,13 +40,7 @@ func (d delegate) Review(ctx context.Context, b *Attempt, pass verify.Pass) (App
 	if err := b.Track(); err != nil {
 		return Approved{}, err
 	}
-	in := b.reviewInput(pass)
-	cleanup, err := b.isolateFeature(&in)
-	if err != nil {
-		return Approved{}, err
-	}
-	defer cleanup()
-	res, err := d.reviewer.Review(ctx, in, reviewEnv{b})
+	res, err := d.reviewer.Review(ctx, b.reviewInput(pass), reviewEnv{b})
 	return b.reviewed(res, err)
 }
 
@@ -58,11 +52,6 @@ func (d delegate) Resume(ctx context.Context, b *Attempt) (Approved, error) {
 		pass = *c.Pass
 	}
 	in := b.reviewInput(pass)
-	cleanup, err := b.isolateFeature(&in)
-	if err != nil {
-		return Approved{}, err
-	}
-	defer cleanup()
 	in.Checkpoint = &review.Checkpoint{Stage: c.Stage, Pass: c.Pass, Base: c.Base, Session: c.Review}
 	res, err := d.reviewer.Resume(ctx, in, reviewEnv{b})
 	return b.reviewed(res, err)

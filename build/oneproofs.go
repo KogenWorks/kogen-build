@@ -13,7 +13,6 @@ import (
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-loop/sys"
-	"github.com/KogenAI/kogen-review/review"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -23,20 +22,19 @@ import (
 // the pass (name, command, status, output) and no file is added to the repository for it.
 //
 // A pure-removal package has no acceptance.feature and at least one proof. The consumed
-// libraries still open acceptance.feature on disk, so Build handles such a package at its own
-// call sites, without writing into the checkout and without depending on Shape:
+// libraries still open acceptance.feature on disk to verify it, so Build handles such a
+// package at its own call sites, without writing into the checkout and without depending on
+// Shape:
 //   - the verification pass runs as a scoped pass over the configured checks (verify.Verify
 //     always runs the acceptance runner on the feature file) and is completed by
 //     pureRemovalPass, which records an empty, passed acceptance;
-//   - the completeness check (stateComplete) expects no scenarios;
-//   - the independent review reads the checkout through a mirror outside it (isolateFeature).
+//   - the completeness check (stateComplete) expects no scenarios.
 //
 // What should change upstream: kogen-coordinator project.CheckIntent should accept a missing
 // acceptance.feature when the Intent declares one-time proofs; kogen-verification
 // verify.Verify should skip the acceptance item, verify.Pass.Complete accept a pass with no
-// acceptance and verify.Readiness.Check not require the feature, when the Intent has none;
-// kogen-review review.Independent (MaterialOf) should not read acceptance.feature when it is
-// absent. Once they do, the call-site handling here is removed.
+// acceptance and verify.Readiness.Check not require the feature, when the Intent has none.
+// Once they do, the call-site handling here is removed.
 
 var proofLineRe = regexp.MustCompile("^- (.+?): `([^`]+)`\\s*$")
 
@@ -241,60 +239,4 @@ func withoutProofs(p *verify.Pass, proofs []project.Check) (verify.Pass, bool) {
 	}
 	base.Checks = p.Checks[:len(p.Checks)-len(proofs)]
 	return base, true
-}
-
-// isolateFeature gives the independent review a root without writing into the checkout when the
-// package has no acceptance.feature: a mirror outside the checkout whose entries link to the
-// checkout's, plus a placeholder acceptance.feature. The cleanup removes the mirror.
-func (b *Attempt) isolateFeature(in *review.Input) (func(), error) {
-	if !featureAbsent(b.Root, b.Slug) {
-		return func() {}, nil
-	}
-	dir, err := os.MkdirTemp("", "kogen-review-root-")
-	if err != nil {
-		return nil, err
-	}
-	cleanup := func() { os.RemoveAll(dir) }
-	feature := project.FeaturePath(b.Slug)
-	if err := mirrorExcept(b.Root, dir, strings.Split(filepath.ToSlash(filepath.Dir(feature)), "/")); err != nil {
-		cleanup()
-		return nil, err
-	}
-	text := "# This Intent has no acceptance scenarios: it is a pure removal verified by its one-time proofs.\n"
-	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(feature)), []byte(text), 0o644); err != nil {
-		cleanup()
-		return nil, err
-	}
-	in.Candidate.Root = dir
-	return cleanup, nil
-}
-
-// mirrorExcept links every entry of src into dst, except the directories along parts, which are
-// created and mirrored in turn.
-func mirrorExcept(src, dst string, parts []string) error {
-	entries, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
-		if len(parts) > 0 && e.Name() == parts[0] && e.IsDir() {
-			if err := os.Mkdir(to, 0o755); err != nil {
-				return err
-			}
-			if err := mirrorExcept(from, to, parts[1:]); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.Symlink(from, to); err != nil {
-			return err
-		}
-	}
-	if len(parts) > 0 {
-		if err := os.MkdirAll(filepath.Join(dst, filepath.Join(parts...)), 0o755); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-review/review"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -174,5 +175,73 @@ func TestRunProofsGuardsAndCap(t *testing.T) {
 	}
 	if !strings.Contains(clean.Checks[0].Output, "cut in the run log") {
 		t.Errorf("proof output was not capped: got %d bytes", len(clean.Checks[0].Output))
+	}
+}
+
+// checkoutReviewer records what each call of the independent review was given and runs that
+// review unchanged.
+type checkoutReviewer struct {
+	t     *testing.T
+	root  string
+	calls *[]string
+}
+
+func (r checkoutReviewer) observe(call string, in review.Input) {
+	*r.calls = append(*r.calls, call)
+	if in.Candidate.Root != r.root {
+		r.t.Errorf("%s candidate root: got %q, want the checkout %q", call, in.Candidate.Root, r.root)
+	}
+	if _, err := review.MaterialOf(in); err != nil {
+		r.t.Errorf("review.MaterialOf on the %s input: got %v, want success", call, err)
+	}
+}
+
+func (r checkoutReviewer) Review(ctx context.Context, in review.Input, env review.Env) (review.Result, error) {
+	r.observe("review", in)
+	return review.Independent{}.Review(ctx, in, env)
+}
+
+func (r checkoutReviewer) Resume(ctx context.Context, in review.Input, env review.Env) (review.Result, error) {
+	r.observe("resume", in)
+	return review.Independent{}.Resume(ctx, in, env)
+}
+
+func TestPureRemovalReviewReadsTheCheckout(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.write("gone.txt", "to be removed\n")
+	e.run("git", "add", "gone.txt")
+	e.run("git", "commit", "-qm", "add gone.txt")
+	for _, rel := range []string{project.FeaturePath(testSlug), stepsFile} {
+		if err := os.Remove(filepath.Join(e.root, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.write(project.IntentMDPath(testSlug), "# Remove gone file\n\nSlug: fixture\nModel: not applicable — pure removal\nAcceptance:\n\nRemove gone.txt.\n\n"+
+		"## One-time proofs\n- gone file is absent: `test ! -e gone.txt`\n\n## Tests\n- none: pure removal\n\n## Source comparison\n- addressed: remove gone.txt\n\n## Feasibility\n- none\n")
+	e.approve()
+
+	var calls []string
+	observed := delegate{reviewer: checkoutReviewer{t: t, root: e.root, calls: &calls}}
+	f := e.prov
+	f.then(f.calls("shell", map[string]any{"command": "rm gone.txt"}), f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+		submit(f, "changes", finding("blocking", "Original unresolved requirement")))
+	first := e.build(func(in *Input) { in.Reviewer = observed })
+	contains(t, "first Build output", first.shown(), "candidate/review_blocked:")
+	contains(t, "first Build output", first.shown(), "app.txt:1: Original unresolved requirement")
+
+	f.then(f.calls(writeApp("repaired\n")...),
+		submit(f, "approve", finding("note", "repaired by the review")),
+		submit(f, "approve", finding("note", "repaired by the review")))
+	resumed := e.resume(e.onlyRun(), func(in *ResumeInput) { in.Reviewer = observed })
+	if resumed.exit != 0 {
+		t.Fatalf("resumed Build exit: got %d, want 0\n%s", resumed.exit, resumed.shown())
+	}
+	if want := []string{"review", "resume"}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("reviewer calls: got %v, want %v", calls, want)
+	}
+	eq(t, "committed app.txt", e.gitOut("show", "HEAD:app.txt"), "repaired")
+	if _, err := os.Lstat(filepath.Join(e.root, project.FeaturePath(testSlug))); !os.IsNotExist(err) {
+		t.Errorf("acceptance.feature in the checkout after the Build: got %v, want it absent", err)
 	}
 }

@@ -1,0 +1,131 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-review/review"
+)
+
+// prrcSeen is what one call of the reviewer was given.
+type prrcSeen struct {
+	Call           string `json:"call"`
+	CheckoutIsRoot bool   `json:"checkout_is_root"`
+	MaterialError  string `json:"material_error"`
+	FeatureDuring  bool   `json:"feature_during"`
+}
+
+type prrcReport struct {
+	Seen         []prrcSeen `json:"seen"`
+	FirstExit    int        `json:"first_exit"`
+	FirstOutput  string     `json:"first_output"`
+	Exit         int        `json:"exit"`
+	Output       string     `json:"output"`
+	Commits      int        `json:"commits"`
+	Committed    string     `json:"committed"`
+	FeatureAfter bool       `json:"feature_after"`
+	GoneAfter    bool       `json:"gone_after"`
+}
+
+// prrcSpy records the input of the independent review and runs that review unchanged.
+type prrcSpy struct {
+	inner review.Reviewer
+	root  string
+	seen  *[]prrcSeen
+}
+
+func (s prrcSpy) observe(call string, in review.Input) {
+	got := prrcSeen{Call: call}
+	want, errWant := os.Stat(s.root)
+	have, errHave := os.Lstat(in.Candidate.Root)
+	got.CheckoutIsRoot = errWant == nil && errHave == nil && os.SameFile(want, have)
+	for _, root := range []string{s.root, in.Candidate.Root} {
+		if _, err := os.Lstat(filepath.Join(root, project.FeaturePath(testSlug))); err == nil {
+			got.FeatureDuring = true
+		}
+	}
+	if _, err := review.MaterialOf(in); err != nil {
+		got.MaterialError = err.Error()
+	}
+	*s.seen = append(*s.seen, got)
+}
+
+func (s prrcSpy) Review(ctx context.Context, in review.Input, env review.Env) (review.Result, error) {
+	s.observe("review", in)
+	return s.inner.Review(ctx, in, env)
+}
+
+func (s prrcSpy) Resume(ctx context.Context, in review.Input, env review.Env) (review.Result, error) {
+	s.observe("resume", in)
+	return s.inner.Resume(ctx, in, env)
+}
+
+func TestPureRemovalReviewProbe(t *testing.T) {
+	caseName := os.Getenv("PURE_REMOVAL_REVIEW_CASE")
+	outPath := os.Getenv("PURE_REMOVAL_REVIEW_OUT")
+	if caseName == "" || outPath == "" {
+		t.Skip("probe env not set")
+	}
+	e := newEnv(t)
+	e.write("gone.txt", "to be removed\n")
+	e.run("git", "add", "gone.txt")
+	e.run("git", "commit", "-qm", "add gone.txt")
+	for _, rel := range []string{project.FeaturePath(testSlug), stepsFile} {
+		if err := os.Remove(filepath.Join(e.root, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.write(project.IntentMDPath(testSlug), "# Remove gone file\n\nSlug: fixture\nModel: not applicable — pure removal\nAcceptance:\n\nRemove gone.txt.\n\n"+
+		"## One-time proofs\n- gone file is absent: `test ! -e gone.txt`\n\n## Tests\n- none: pure removal\n\n## Source comparison\n- addressed: remove gone.txt\n\n## Feasibility\n- none\n")
+	e.approve()
+	start := e.head()
+
+	report := prrcReport{Seen: []prrcSeen{}}
+	spy := prrcSpy{inner: review.Independent{}, root: e.root, seen: &report.Seen}
+	observed := delegate{reviewer: spy}
+
+	f := e.prov
+	f.then(f.calls("shell", map[string]any{"command": "rm gone.txt"}), f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+	repair := func() {
+		f.then(f.calls(writeApp("repaired\n")...),
+			submit(f, "approve", finding("note", "repaired by the review")),
+			submit(f, "approve", finding("note", "repaired by the review")))
+	}
+	switch caseName {
+	case "review":
+		repair()
+	case "resume":
+		f.then(submit(f, "changes", finding("blocking", "Original unresolved requirement")))
+	default:
+		t.Fatalf("unknown case %q", caseName)
+	}
+	a := e.build(func(in *Input) { in.Reviewer = observed })
+	if caseName == "resume" {
+		report.FirstExit, report.FirstOutput = a.exit, a.shown()
+		if ids := e.runIDs(); a.exit == 1 && len(ids) == 1 && strings.Contains(a.shown(), "candidate/review_blocked:") {
+			repair()
+			a = e.resume(ids[0], func(in *ResumeInput) { in.Reviewer = observed })
+		}
+	}
+	report.Exit, report.Output = a.exit, a.shown()
+	report.Commits, _ = strconv.Atoi(strings.TrimSpace(e.gitOut("rev-list", "--count", start+"..HEAD")))
+	report.Committed = e.gitOut("show", "HEAD:app.txt")
+	_, err := os.Lstat(filepath.Join(e.root, project.FeaturePath(testSlug)))
+	report.FeatureAfter = err == nil
+	_, err = os.Lstat(filepath.Join(e.root, "gone.txt"))
+	report.GoneAfter = os.IsNotExist(err)
+
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
