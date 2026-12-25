@@ -384,20 +384,43 @@ func validBaseline(s *State) bool {
 // the approved Intent neither names nor ties to its scope through the files its command
 // or failure reports. The builder is not asked to repair them.
 func (b *Attempt) outOfScopePreFailing() []string {
+	scope := intentScopeText(b.IntentText)
 	var names []string
 	for _, r := range b.baselineFailures() {
-		if !b.intentNames(r.Name) && !b.intentNamesFileOf(r.Command+"\n"+r.Output) {
+		if !textNames(scope, r.Name) && !b.intentNamesFileOf(r.Command+"\n"+r.Output) {
 			names = append(names, r.Name)
 		}
 	}
 	return names
 }
 
-func (b *Attempt) intentNames(word string) bool {
-	if b.IntentText == "" || word == "" {
+func intentScopeText(text string) string {
+	var out strings.Builder
+	skip := false
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimRight(line, "\r")
+		if strings.HasPrefix(trimmed, "## ") {
+			switch strings.ToLower(strings.TrimSpace(trimmed[3:])) {
+			case "source comparison", "tests":
+				skip = true
+			default:
+				skip = false
+			}
+			continue
+		}
+		if !skip {
+			out.WriteString(trimmed)
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func textNames(text, word string) bool {
+	if text == "" || word == "" {
 		return false
 	}
-	return regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_-])`).MatchString(b.IntentText)
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_-])`).MatchString(text)
 }
 
 var failingFilePattern = regexp.MustCompile(`[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+`)
@@ -406,7 +429,7 @@ var failingFilePattern = regexp.MustCompile(`[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za
 // failure output mentions.
 func (b *Attempt) intentNamesFileOf(output string) bool {
 	for _, f := range failingFilePattern.FindAllString(output, -1) {
-		if b.intentNames(strings.TrimPrefix(f, "./")) {
+		if textNames(b.IntentText, strings.TrimPrefix(f, "./")) {
 			return true
 		}
 	}

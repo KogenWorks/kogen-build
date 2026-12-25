@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-verification/verify"
 )
 
 // A configured check that already fails does not stop the Build from starting: its result is
@@ -374,5 +375,81 @@ func TestFailingCheckBuildRegression(t *testing.T) {
 	expectSide(t, rows[1], "after", "failed", 9, "GUARD-REGRESSION")
 	for _, p := range eventsNamed(e.events(id), "pass") {
 		eq(t, "green", p["green"], any(false))
+	}
+}
+
+func TestFailingCheckBuildOutOfScopeNamedInNonRequirementSections(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "compile", Run: `echo COMPILE-OK`},
+			{Name: "make-ci", Run: `grep -qx ok flags.txt || { echo "CHECK-BROKEN"; exit 2; }`},
+			{Name: "spec", Run: `echo SPEC-OK`},
+		}
+	})
+	e.write(project.IntentMDPath(testSlug), `# Update search results
+
+Slug: fixture
+Model: not applicable — no model for this fixture
+
+Acceptance:
+- .kogen/intents/fixture/acceptance.feature
+- `+stepsFile+`
+
+Update app.txt with the requested edit.
+
+## Decisions
+- Write the requested edit to app.txt without touching unrelated checks. (decision: D1, round 1) (source: request)
+
+## Source comparison
+- Need 1: addressed by D1 and enforced by the configured make-ci check.
+
+## Tests
+- Existing checks stay green: configured make-ci check (existing)
+`)
+	e.committing(map[string]string{"flags.txt": "bad\n"})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "requested edit\n"}))
+	f.then(sayings(5)...)
+	start := e.head()
+	var outcome Outcome
+	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
+	if a.exit != 1 {
+		t.Fatalf("exit %d\n%s", a.exit, a.shown())
+	}
+	id := e.onlyRun()
+	res := e.result(id)
+	eq(t, "outcome", res["outcome"], any("repo_pre_failing"))
+	eq(t, "builder requests", len(f.requests()), 1)
+	eq(t, "repairs", res["repairs"], any(float64(0)))
+	eq(t, "reviews", len(f.reviewRequests()), 0)
+	eq(t, "head", e.head(), start)
+	eq(t, "candidate", e.read("app.txt"), "requested edit\n")
+	if outcome.Error == nil || outcome.Error.Class != "environment" || outcome.Error.Reason != "repo_pre_failing" {
+		t.Fatalf("outcome error = %+v, want environment/repo_pre_failing", outcome.Error)
+	}
+	rows := checkRows(t, res)
+	expectSide(t, rows[2], "after", "passed", 0, "SPEC-OK")
+}
+
+func TestOutOfScopePreFailingScope(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		intent string
+		out    bool
+	}{
+		{"Repair make-ci.\n", false},
+		{"# Title\n\n## Decisions\n- Repair make-ci.\n", false},
+		{"## Source comparison\n- x\n## Rules\n- Repair make-ci.\n", false},
+		{"## Tests\n- update test/a_test.go (regression)\n", false},
+		{"## Source comparison\n- covered by make-ci.\n## Tests\n- make-ci (existing)\n", true},
+		{"## Tests\n- x\n## Feasibility\n- make-ci failed on the base tree\n", false},
+	} {
+		b := &Attempt{}
+		b.IntentText = c.intent
+		b.CheckBaseline = []verify.CommandResult{{Name: "make-ci", Command: "make ci", Status: 2, Output: "FAIL test/a_test.go"}}
+		if got := len(b.outOfScopePreFailing()) == 1; got != c.out {
+			t.Errorf("%q: out of scope = %v, want %v", c.intent, got, c.out)
+		}
 	}
 }
