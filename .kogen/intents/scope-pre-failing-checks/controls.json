@@ -1,0 +1,61 @@
+{
+  "correct": {
+    "files": {
+      "build/baseline.go": {
+        "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -380,35 +380,55 @@\n \treturn true\n }\n \n+// intentScopeText returns the requirement prose of an Intent by excluding level-2 markdown\n+// sections whose trimmed, case-insensitive heading is \"source comparison\" or \"tests\".\n+func intentScopeText(intentText string) string {\n+\tlines := strings.Split(intentText, \"\\n\")\n+\tkept := make([]string, 0, len(lines))\n+\tskip := false\n+\tfor _, line := range lines {\n+\t\ttrimmed := strings.TrimRight(line, \"\\r\")\n+\t\tif strings.HasPrefix(trimmed, \"## \") || trimmed == \"##\" || strings.HasPrefix(trimmed, \"##\\t\") {\n+\t\t\theading := strings.ToLower(strings.TrimSpace(trimmed[2:]))\n+\t\t\tskip = heading == \"source comparison\" || heading == \"tests\"\n+\t\t}\n+\t\tif !skip {\n+\t\t\tkept = append(kept, line)\n+\t\t}\n+\t}\n+\treturn strings.Join(kept, \"\\n\")\n+}\n+\n // outOfScopePreFailing is the names of the checks that failed on the untouched tree and that\n // the approved Intent neither names nor ties to its scope through the files its command\n // or failure reports. The builder is not asked to repair them.\n func (b *Attempt) outOfScopePreFailing() []string {\n+\tscope := intentScopeText(b.IntentText)\n \tvar names []string\n \tfor _, r := range b.baselineFailures() {\n-\t\tif !b.intentNames(r.Name) && !b.intentNamesFileOf(r.Command+\"\\n\"+r.Output) {\n+\t\tif !textNames(scope, r.Name) && !b.intentNamesFileOf(r.Command+\"\\n\"+r.Output) {\n \t\t\tnames = append(names, r.Name)\n \t\t}\n \t}\n \treturn names\n }\n \n-func (b *Attempt) intentNames(word string) bool {\n-\tif b.IntentText == \"\" || word == \"\" {\n+func textNames(text, word string) bool {\n+\tif text == \"\" || word == \"\" {\n \t\treturn false\n \t}\n-\treturn regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_-])`).MatchString(b.IntentText)\n+\treturn regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_-])`).MatchString(text)\n }\n \n var failingFilePattern = regexp.MustCompile(`[A-Za-z0-9_][A-Za-z0-9_./-]*\\.[A-Za-z0-9]+`)\n \n // intentNamesFileOf reports whether the Intent names a file path that the check's command or\n // failure output mentions.\n func (b *Attempt) intentNamesFileOf(output string) bool {\n \tfor _, f := range failingFilePattern.FindAllString(output, -1) {\n-\t\tif b.intentNames(strings.TrimPrefix(f, \"./\")) {\n+\t\tif textNames(b.IntentText, strings.TrimPrefix(f, \"./\")) {\n \t\t\treturn true\n \t\t}\n \t}\n \treturn false\n }\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "keeps-source-comparison-in-scope",
+      "scenario": "Scope is decided per section for check names and on the whole Intent for failing files",
+      "step": "Then scope-pre-failing-checks: check names in excluded sections are out of scope",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -390,7 +390,7 @@\n \t\ttrimmed := strings.TrimRight(line, \"\\r\")\n \t\tif strings.HasPrefix(trimmed, \"## \") || trimmed == \"##\" || strings.HasPrefix(trimmed, \"##\\t\") {\n \t\t\theading := strings.ToLower(strings.TrimSpace(trimmed[2:]))\n-\t\t\tskip = heading == \"source comparison\" || heading == \"tests\"\n+\t\t\tskip = heading == \"tests\"\n \t\t}\n \t\tif !skip {\n \t\t\tkept = append(kept, line)\n"
+        }
+      }
+    },
+    {
+      "name": "keeps-tests-in-scope",
+      "scenario": "Scope is decided per section for check names and on the whole Intent for failing files",
+      "step": "Then scope-pre-failing-checks: check names in excluded sections are out of scope",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -390,7 +390,7 @@\n \t\ttrimmed := strings.TrimRight(line, \"\\r\")\n \t\tif strings.HasPrefix(trimmed, \"## \") || trimmed == \"##\" || strings.HasPrefix(trimmed, \"##\\t\") {\n \t\t\theading := strings.ToLower(strings.TrimSpace(trimmed[2:]))\n-\t\t\tskip = heading == \"source comparison\" || heading == \"tests\"\n+\t\t\tskip = heading == \"source comparison\"\n \t\t}\n \t\tif !skip {\n \t\t\tkept = append(kept, line)\n"
+        }
+      }
+    },
+    {
+      "name": "excludes-requirement-sections",
+      "scenario": "Scope is decided per section for check names and on the whole Intent for failing files",
+      "step": "And scope-pre-failing-checks: check names in the preamble and other sections stay in scope",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -390,7 +390,7 @@\n \t\ttrimmed := strings.TrimRight(line, \"\\r\")\n \t\tif strings.HasPrefix(trimmed, \"## \") || trimmed == \"##\" || strings.HasPrefix(trimmed, \"##\\t\") {\n \t\t\theading := strings.ToLower(strings.TrimSpace(trimmed[2:]))\n-\t\t\tskip = heading == \"source comparison\" || heading == \"tests\"\n+\t\t\tskip = heading == \"source comparison\" || heading == \"tests\" || heading == \"decisions\"\n \t\t}\n \t\tif !skip {\n \t\t\tkept = append(kept, line)\n"
+        }
+      }
+    },
+    {
+      "name": "scopes-failing-files-too",
+      "scenario": "Scope is decided per section for check names and on the whole Intent for failing files",
+      "step": "And scope-pre-failing-checks: a failing file path named under Tests stays in scope",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -427,7 +427,7 @@\n // failure output mentions.\n func (b *Attempt) intentNamesFileOf(output string) bool {\n \tfor _, f := range failingFilePattern.FindAllString(output, -1) {\n-\t\tif textNames(b.IntentText, strings.TrimPrefix(f, \"./\")) {\n+\t\tif textNames(intentScopeText(b.IntentText), strings.TrimPrefix(f, \"./\")) {\n \t\t\treturn true\n \t\t}\n \t}\n"
+        }
+      }
+    },
+    {
+      "name": "case-sensitive-heading-match",
+      "scenario": "Pre-failing check named only in excluded sections stops at pass 1",
+      "step": "Then scope-pre-failing-checks: the Build stops at pass 1 with \"environment/repo_pre_failing\" and 0 repair rounds",
+      "files": {
+        "build/baseline.go": {
+          "patch": "--- a/build/baseline.go\n+++ b/build/baseline.go\n@@ -389,7 +389,7 @@\n \tfor _, line := range lines {\n \t\ttrimmed := strings.TrimRight(line, \"\\r\")\n \t\tif strings.HasPrefix(trimmed, \"## \") || trimmed == \"##\" || strings.HasPrefix(trimmed, \"##\\t\") {\n-\t\t\theading := strings.ToLower(strings.TrimSpace(trimmed[2:]))\n+\t\t\theading := strings.TrimSpace(trimmed[2:])\n \t\t\tskip = heading == \"source comparison\" || heading == \"tests\"\n \t\t}\n \t\tif !skip {\n"
+        }
+      }
+    }
+  ]
+}

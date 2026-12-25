@@ -1,0 +1,166 @@
+package build
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+type spfcBuildReport struct {
+	Exit             int               `json:"exit"`
+	Output           string            `json:"output"`
+	Outcome          string            `json:"outcome"`
+	ErrorClass       string            `json:"error_class"`
+	ErrorReason      string            `json:"error_reason"`
+	Passes           int               `json:"passes"`
+	Repairs          int               `json:"repairs"`
+	BuilderRequests  int               `json:"builder_requests"`
+	Reviews          int               `json:"reviews"`
+	HeadUnchanged    bool              `json:"head_unchanged"`
+	AppContent       string            `json:"app_content"`
+	CheckpointExists bool              `json:"checkpoint_exists"`
+	CheckAfter       map[string]string `json:"check_after"`
+}
+
+type spfcScopeReport struct {
+	Cases map[string][]string `json:"cases"`
+}
+
+func TestScopePreFailingChecksProbe(t *testing.T) {
+	mode := os.Getenv("SCOPE_PREFAIL_MODE")
+	outPath := os.Getenv("SCOPE_PREFAIL_OUT")
+	if mode == "" || outPath == "" {
+		t.Skip("probe env not set")
+	}
+
+	var payload any
+	switch mode {
+	case "build":
+		payload = runSPFCBuildProbe(t)
+	case "scope":
+		payload = runSPFCScopeProbe()
+	default:
+		t.Fatalf("unknown SCOPE_PREFAIL_MODE %q", mode)
+	}
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runSPFCBuildProbe(t *testing.T) spfcBuildReport {
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "compile", Run: `echo COMPILE-OK`},
+			{Name: "make-ci", Run: `grep -qx fixed broken/failing_test.go || { echo MAKE-CI-FAIL; exit 3; }`},
+			{Name: "spec", Run: `echo SPEC-OK`},
+		}
+	})
+	e.write(project.IntentMDPath(testSlug), `# Update app file
+
+Slug: fixture
+Model: not applicable — no model for this fixture
+
+Acceptance:
+- .kogen/intents/fixture/acceptance.feature
+- `+stepsFile+`
+
+Update app.txt with the requested content.
+
+## Decisions
+- Update app.txt only (source: request)
+
+## Source comparison
+- unchanged: existing repository behavior checked by make-ci.
+
+## Tests
+- existing suite: make-ci stays green (existing)
+
+## Feasibility
+- none
+`)
+	e.committing(map[string]string{"broken/failing_test.go": "bad\n"})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "updated\n"}))
+	f.then(sayings(5)...)
+	start := e.head()
+	var outcome Outcome
+	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
+	id := e.onlyRun()
+	res := e.result(id)
+	evs := e.events(id)
+	doc, _ := e.checkpoint(id)
+
+	report := spfcBuildReport{
+		Exit:             a.exit,
+		Output:           a.shown(),
+		Passes:           len(eventsNamed(evs, "pass")),
+		BuilderRequests:  len(f.requests()),
+		Reviews:          len(f.reviewRequests()),
+		HeadUnchanged:    e.head() == start,
+		AppContent:       e.read("app.txt"),
+		CheckpointExists: doc != nil,
+		CheckAfter:       map[string]string{},
+	}
+	if s, ok := res["outcome"].(string); ok {
+		report.Outcome = s
+	}
+	if rep, ok := res["repairs"].(float64); ok {
+		report.Repairs = int(rep)
+	}
+	if outcome.Error != nil {
+		report.ErrorClass = outcome.Error.Class
+		report.ErrorReason = outcome.Error.Reason
+	}
+	for _, row := range checkRows(t, res) {
+		name, _ := row["name"].(string)
+		afterState, _, _ := side(t, row, "after")
+		report.CheckAfter[name] = afterState
+	}
+	return report
+}
+
+func runSPFCScopeProbe() spfcScopeReport {
+	eval := func(intentText string) []string {
+		a := &Attempt{
+			State: State{
+				IntentText: intentText,
+				CheckBaseline: []verify.CommandResult{
+					{
+						Name:    "make-ci",
+						Command: "go test ./broken/failing_test.go",
+						Status:  1,
+						Output:  "FAIL broken/failing_test.go",
+					},
+				},
+			},
+		}
+		oos := a.outOfScopePreFailing()
+		if oos == nil {
+			return []string{}
+		}
+		return oos
+	}
+
+	return spfcScopeReport{
+		Cases: map[string][]string{
+			"source_comparison": eval("# Update app\n\nUpdate app.txt.\n\n## Source comparison\n- unchanged: make-ci covers unrelated checks.\n"),
+			"tests":             eval("# Update app\n\nUpdate app.txt.\n\n## Tests\n- unchanged: make-ci stays green (existing)\n"),
+			"trimmed_case_insensitive": eval("# Update app\n\nUpdate app.txt.\n\n##  SOURCE COMPARISON  \n- make-ci\n\n##  TeStS  \n### Details\n- make-ci\n"),
+			"preamble":          eval("# Fix make-ci\n\nRepair make-ci so it passes.\n\n## Tests\n- none\n"),
+			"decisions":         eval("# Update app\n\nUpdate app.txt.\n\n## Decisions\n- Repair make-ci (source: request)\n"),
+			"proof_size":        eval("# Update app\n\nUpdate app.txt.\n\n## Proof size\n- Exercises make-ci directly.\n"),
+			"feasibility":       eval("# Update app\n\nUpdate app.txt.\n\n## Feasibility\n- Verified make-ci behavior.\n"),
+			"out_of_scope":      eval("# Update app\n\nUpdate app.txt.\n\n## Out of scope\n- Do not change make-ci flags.\n"),
+			"other_section":     eval("# Update app\n\nUpdate app.txt.\n\n## Notes\n- Keep make-ci passing.\n"),
+			"failing_file_under_tests": eval("# Update app\n\nUpdate app.txt.\n\n## Tests\n- fix broken/failing_test.go (unit)\n"),
+		},
+	}
+}

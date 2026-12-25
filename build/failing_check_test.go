@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-verification/verify"
 )
 
 // A configured check that already fails does not stop the Build from starting: its result is
@@ -374,5 +375,166 @@ func TestFailingCheckBuildRegression(t *testing.T) {
 	expectSide(t, rows[1], "after", "failed", 9, "GUARD-REGRESSION")
 	for _, p := range eventsNamed(e.events(id), "pass") {
 		eq(t, "green", p["green"], any(false))
+	}
+}
+
+func TestFailingCheckBuildOutOfScopeNamedInNonRequirementSections(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "compile", Run: `echo COMPILE-OK`},
+			{Name: "make-ci", Run: `grep -qx fixed broken/failing_test.go || { echo MAKE-CI-FAIL; exit 3; }`},
+			{Name: "spec", Run: `echo SPEC-OK`},
+		}
+	})
+	e.write(project.IntentMDPath(testSlug), `# Update app file
+
+Slug: fixture
+Model: not applicable — no model for this fixture
+
+Acceptance:
+- .kogen/intents/fixture/acceptance.feature
+- `+stepsFile+`
+
+Update app.txt with the requested content.
+
+## Decisions
+- Update app.txt only (source: request)
+
+## Source comparison
+- unchanged: existing repository behavior checked by make-ci.
+
+## Tests
+- existing suite: make-ci stays green (existing)
+
+## Feasibility
+- none
+`)
+	e.committing(map[string]string{"broken/failing_test.go": "bad\n"})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "updated\n"}))
+	f.then(sayings(5)...)
+	start := e.head()
+	var outcome Outcome
+	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
+	if a.exit != 1 {
+		t.Fatalf("exit: got %d, want 1\n%s", a.exit, a.shown())
+	}
+	id := e.onlyRun()
+	evs := e.events(id)
+	res := e.result(id)
+	out := a.out.String()
+
+	eq(t, "passes", len(eventsNamed(evs, "pass")), 1)
+	eq(t, "builder requests", len(f.requests()), 1)
+	eq(t, "repairs", res["repairs"], any(float64(0)))
+	eq(t, "reviews", len(f.reviewRequests()), 0)
+	eq(t, "head", e.head(), start)
+	eq(t, "candidate", e.read("app.txt"), "updated\n")
+	eq(t, "outcome", res["outcome"], any("repo_pre_failing"))
+	eq(t, "outcome pre_failing_checks", outcome.PreFailingChecks, []PreFailingCheck{{Name: "make-ci", FailedBeforeAnyEdit: true}})
+	if outcome.Error == nil || outcome.Error.Class != "environment" || outcome.Error.Reason != "repo_pre_failing" {
+		t.Fatalf("outcome error: got %+v, want environment/repo_pre_failing", outcome.Error)
+	}
+	contains(t, "stdout", out, "environment/repo_pre_failing")
+	lacks(t, "stdout", out, "candidate/no_progress")
+	lacks(t, "stdout", out, "landed")
+
+	rows := checkRows(t, res)
+	eq(t, "rows", len(rows), 3)
+	expectSide(t, rows[0], "after", "passed", 0, "COMPILE-OK")
+	expectSide(t, rows[1], "before", "failed", 3, "MAKE-CI-FAIL")
+	expectSide(t, rows[1], "after", "failed", 3, "MAKE-CI-FAIL")
+	expectSide(t, rows[2], "after", "passed", 0, "SPEC-OK")
+
+	doc, _ := e.checkpoint(id)
+	if doc == nil {
+		t.Fatalf("checkpoint missing for a later resume")
+	}
+}
+
+func TestOutOfScopePreFailingScope(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		intent string
+		want   []string
+	}{
+		{
+			name:   "source comparison excluded",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Source comparison\n- unchanged: make-ci covers unrelated checks.\n",
+			want:   []string{"make-ci"},
+		},
+		{
+			name:   "tests excluded",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Tests\n- unchanged: make-ci stays green (existing)\n",
+			want:   []string{"make-ci"},
+		},
+		{
+			name:   "trimmed case insensitive headings excluded including subheading",
+			intent: "# Update app\n\nUpdate app.txt.\n\n##  SOURCE COMPARISON  \n- make-ci\n\n##  TeStS  \n### Details\n- make-ci\n",
+			want:   []string{"make-ci"},
+		},
+		{
+			name:   "excluded section stops at next level-2 heading",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Tests\n- make-ci\n\n## Notes\n- Keep make-ci green.\n",
+			want:   nil,
+		},
+		{
+			name:   "preamble stays in scope",
+			intent: "# Fix make-ci\n\nRepair make-ci so it passes.\n\n## Tests\n- none\n",
+			want:   nil,
+		},
+		{
+			name:   "decisions stays in scope",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Decisions\n- Repair make-ci (source: request)\n",
+			want:   nil,
+		},
+		{
+			name:   "proof size stays in scope",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Proof size\n- Exercises make-ci directly.\n",
+			want:   nil,
+		},
+		{
+			name:   "feasibility stays in scope",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Feasibility\n- Verified make-ci behavior.\n",
+			want:   nil,
+		},
+		{
+			name:   "out of scope section stays in scope",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Out of scope\n- Do not change make-ci flags.\n",
+			want:   nil,
+		},
+		{
+			name:   "other section stays in scope",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Notes\n- Keep make-ci passing.\n",
+			want:   nil,
+		},
+		{
+			name:   "failing file path under tests stays in scope",
+			intent: "# Update app\n\nUpdate app.txt.\n\n## Tests\n- fix broken/failing_test.go (unit)\n",
+			want:   nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := &Attempt{
+				State: State{
+					IntentText: tc.intent,
+					CheckBaseline: []verify.CommandResult{
+						{
+							Name:    "make-ci",
+							Command: "go test ./broken/failing_test.go",
+							Status:  1,
+							Output:  "FAIL broken/failing_test.go",
+						},
+					},
+				},
+			}
+			got := a.outOfScopePreFailing()
+			eq(t, "outOfScopePreFailing", got, tc.want)
+		})
 	}
 }

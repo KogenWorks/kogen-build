@@ -381,23 +381,46 @@ func validBaseline(s *State) bool {
 }
 
 // outOfScopePreFailing is the names of the checks that failed on the untouched tree and that
-// the approved Intent neither names nor ties to its scope through the files its command
-// or failure reports. The builder is not asked to repair them.
+// the approved Intent neither names in its requirement scope sections nor ties to its scope
+// through the files its command or failure reports. The builder is not asked to repair them.
 func (b *Attempt) outOfScopePreFailing() []string {
+	scope := intentScopeText(b.IntentText)
 	var names []string
 	for _, r := range b.baselineFailures() {
-		if !b.intentNames(r.Name) && !b.intentNamesFileOf(r.Command+"\n"+r.Output) {
+		if !textNames(scope, r.Name) && !b.intentNamesFileOf(r.Command+"\n"+r.Output) {
 			names = append(names, r.Name)
 		}
 	}
 	return names
 }
 
+// intentScopeText returns text with level-2 markdown sections whose trimmed, case-insensitive
+// heading is "source comparison" or "tests" removed. All other text, including the preamble,
+// Decisions, Proof size, Feasibility, Out of scope, and any other section, is kept.
+func intentScopeText(text string) string {
+	var out []string
+	skip := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "##\t") || strings.TrimRight(line, " \t\r") == "##" {
+			heading := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(line, "##")))
+			skip = heading == "source comparison" || heading == "tests"
+		}
+		if !skip {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 func (b *Attempt) intentNames(word string) bool {
-	if b.IntentText == "" || word == "" {
+	return textNames(b.IntentText, word)
+}
+
+func textNames(text, word string) bool {
+	if text == "" || word == "" {
 		return false
 	}
-	return regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_-])`).MatchString(b.IntentText)
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_-])`).MatchString(text)
 }
 
 var failingFilePattern = regexp.MustCompile(`[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+`)
