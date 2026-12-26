@@ -1,0 +1,48 @@
+# Build Lifecycle and Custody
+
+## Pre-run refusals create no run (`@BLD-1`)
+
+Before creating `.kogen/local/runs/<id>`, `build.Build` refuses:
+
+- an unapproved Intent (`intent/not_approved`, exit `5`),
+- an Intent modified after approval (`intent/changed_since_approval`, exit `1`),
+- a dirty working tree outside Intent files (`environment/dirty_tree`, exit `5`),
+- a missing `acceptance.feature` on a non-request Intent without valid one-time proofs (`intent/missing_acceptance`, exit `1`),
+- a repository without Git commit identity (`environment/git_identity_missing`, exit `3`).
+
+None of these refusals creates a run folder or moves HEAD.
+
+## Native Build landing and already-present handling (`@BLD-2`)
+
+When an approved Intent passes verification and independent review approves the exact green tree, `build.Build` creates one verified commit on HEAD, removes the approval file, and exits `0`. When the verified candidate tree already matches HEAD's tree, `build.Build` exits `0` without adding an extra commit.
+
+## Request Intents receive a short brief without requiring acceptance.feature (`@BLD-3`)
+
+An approved request Intent (`Model: not applicable — the request is the whole contract` before the first `## ` heading and a `## Request` section) builds without `acceptance.feature` and sends the builder a short brief that omits `README.md`, `docs/testing-rules.md`, and the file index (`# Files`). An ordinary Intent's brief includes all three.
+
+## Protected baseline and historical-file custody (`@BLD-4`)
+
+- On a first shell edit to an approved baseline file, Build restores the approved bytes once and warns the builder; a second edit stops the Build as `candidate/baseline_changed` without committing.
+- Editing a tracked file owned by an earlier Intent stops commit as `candidate/history_changed`.
+- A standalone affirmative retirement sentence in the approved Intent (`This change retires <path>.`) permits deleting that retired file, while editing it remains refused as `candidate/history_changed`.
+
+## Exact protected replacements (`@BLD-5`)
+
+When an approval binds `protected-changes.json` via `protected_diff_sha256`, Build writes the exact approved replacement bytes before the builder runs, verifies the candidate against the replacement configuration (running any newly added configured check), and lands the exact replacement bytes on HEAD. Tampering with a replaced file stops the Build as `candidate/baseline_changed` without committing.
+
+## Verification safeguards: added silencing, out-of-scope pre-failing checks, and check applicability (`@BLD-6`)
+
+- Adding an unpermitted lint-silencing comment fails verification with the synthetic `added-silencing` check; a standalone `This change silences <Rule> in <path>: <reason>.` sentence in the approved Intent permits it.
+- A configured check that already fails on the untouched tree and is outside the Intent's scope is recorded in `Outcome.PreFailingChecks` (`failed_before_any_edit: true`); once all in-scope checks and acceptance pass, Build stops with `environment/repo_pre_failing` rather than asking the builder to repair unrelated code.
+- When `.kogen/check-applicability.json` is listed in `protect`, an ordinary pass runs only checks matching changed path prefixes (plus `always_required` checks) when all changed paths are mapped, and runs all configured checks when any changed path is unmapped.
+
+## No-progress stops, grounded blocker reports, and invalid-review retries (`@BLD-7`)
+
+- Repeated text-only builder rounds that leave the same red tree unchanged do not re-run verification, open one fresh recovery conversation, and stop as `candidate/no_progress` with candidate edits preserved.
+- A `report_blocker` call whose claimed protected path is not backed by a failure of the latest verification pass returns feedback without stopping; a backed `report_blocker` call stops as `candidate/build_blocked` with `BUILDER-REPORTED` classification.
+- When independent review ends as `candidate/review_invalid`, Build automatically runs up to 3 fresh reviews of the verified tree before stopping with a `review_only` checkpoint.
+
+## Screen Builds and external design comparison (`@BLD-8`)
+
+- When a non-request Intent declares a `kogen-design-reference` block and start HEAD holds an executable `scripts/screen`, Build sends `scripts/screen` lines instead of the acceptance command, adds start-HEAD `features/` and `scripts/screen` to the protected baseline when Acceptance names no steps file, and runs acceptance once on start HEAD after the first green pass, stopping as `candidate/acceptance_passes_on_base` when every scenario already passes on start HEAD.
+- For an external image-capable builder, a green pass with a kept capture is returned for visual comparison before Review; two consecutive unchanged rounds that do not open both the approved picture and the kept capture stop as `candidate/design_comparison_missing`.

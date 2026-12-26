@@ -1,0 +1,12 @@
+{
+  "deferred": "The 10 files the lab/living-spec commit adds under spec/ total 166,353 bytes, over Shape's 8-file and 65,536-byte limit for a correct implementation.",
+  "unproven": [
+    {"scenario": "The living spec script is executable, holds 21 scenarios and passes", "needs": ".kogen/project.yaml"},
+    {"scenario": "The spec check runs its scenarios offline", "needs": ".kogen/project.yaml"},
+    {"scenario": "The feature files and prose topics carry matching scenario IDs", "needs": ".kogen/project.yaml"},
+    {"scenario": "The spec README maps the packages and explains the missing Quint run", "needs": ".kogen/project.yaml"},
+    {"scenario": "The Go spec runner is build tagged, comment free, formatted and vetted", "needs": ".kogen/project.yaml"},
+    {"scenario": "The spec check is registered directly after the go-test check", "needs": ".kogen/project.yaml"},
+    {"scenario": "The spec check fails on every kind of defect", "needs": ".kogen/project.yaml"}
+  ]
+}
