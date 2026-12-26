@@ -13,6 +13,7 @@ import (
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-review/review"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -40,6 +41,9 @@ var proofLineRe = regexp.MustCompile("^- (.+?): `([^`]+)`\\s*$")
 
 // oneTimeProofs are the valid one-time proofs of the Intent text, in declaration order.
 func oneTimeProofs(text string) []project.Check {
+	if review.IsRequestIntent(text) {
+		return nil
+	}
 	var out []project.Check
 	in := false
 	for _, line := range strings.Split(text, "\n") {
@@ -85,6 +89,9 @@ func missingAcceptance(root, slug string, intent *project.Intent) error {
 	text := ""
 	if intent != nil {
 		text = intent.Text
+	}
+	if review.IsRequestIntent(text) {
+		return nil
 	}
 	if len(oneTimeProofs(text)) == 0 {
 		return sys.Fail("intent", "missing_acceptance", project.FeaturePath(slug)+" does not exist and the Intent declares no one-time proof (a bullet `- <name>: `<command>`` under ## One-time proofs); add the acceptance feature or a one-time proof", 1)

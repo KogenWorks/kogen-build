@@ -9,6 +9,7 @@ import (
 	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-loop/provider"
+	"github.com/KogenAI/kogen-review/review"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -98,11 +99,21 @@ func validItems(items []any) bool {
 	return true
 }
 
+// scenariolessRequest is whether the package is a request Intent with an empty Acceptance:
+// list and no acceptance.feature.
+func (s *State) scenariolessRequest() bool {
+	if !review.IsRequestIntent(s.IntentText) || !featureAbsent(s.Root, s.Slug) {
+		return false
+	}
+	intent, err := stateIntent(s)
+	return err == nil && len(intent.Acceptance) == 0
+}
+
 // expectedScenarios parses the Intent's feature for the completeness check of a green pass.
 func expectedScenarios(s *State) ([]project.Scenario, bool) {
 	feature, err := readFile(s.Root, project.FeaturePath(s.Slug))
 	if err != nil {
-		if s.pureRemoval() {
+		if s.pureRemoval() || s.scenariolessRequest() {
 			return []project.Scenario{}, true
 		}
 		return nil, false

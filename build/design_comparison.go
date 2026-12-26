@@ -8,6 +8,7 @@ import (
 
 	"github.com/KogenAI/kogen-executor/executor"
 	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-review/review"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -31,6 +32,9 @@ type designReference struct {
 // kogen-design-reference blocks that hold a JSON array of objects, read as the independent
 // review reads them: a block inside another fence declares nothing.
 func designReferences(text string) []designReference {
+	if review.IsRequestIntent(text) {
+		return nil
+	}
 	var out []designReference
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	fence := "" // the open fence of any other block

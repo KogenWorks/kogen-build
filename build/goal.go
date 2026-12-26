@@ -169,6 +169,13 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, b
 	if err != nil {
 		return nil, err
 	}
+	goalIntent := brief.Dynamic
+	if brief.Lean {
+		goalIntent = brief.Stable
+		if brief.Dynamic != "" {
+			goalIntent += "\n\n" + brief.Dynamic
+		}
+	}
 	g := &loop.GoalLoop{
 		Round:     rd,
 		Requester: attemptRequester{b, role},
@@ -189,7 +196,7 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, b
 		Diff: func(ctx context.Context) (string, error) {
 			return b.diffSoFar(), nil
 		},
-		Intent: brief.Dynamic,
+		Intent: goalIntent,
 	}
 	return g, nil
 }

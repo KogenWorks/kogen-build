@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/KogenAI/kogen-loop/provider"
 	"github.com/KogenAI/kogen-loop/sys"
 	"github.com/KogenAI/kogen-loop/tools"
+	"github.com/KogenAI/kogen-review/review"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
@@ -391,7 +393,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if err != nil {
 		return err
 	}
-	if err := project.WritePackageFacts(root, slug, cfg); err != nil {
+	if err := writePackageFacts(root, slug, cfg, intent); err != nil {
 		return err
 	}
 	if in.Context != nil {
@@ -932,7 +934,28 @@ func (b *Attempt) verifyInput(n int) verify.Input {
 		Root: b.Root, Repo: b.repo, Config: b.Config, Intent: b.intent, Start: b.Start, Excluded: b.Excluded,
 		N: n, RunDir: b.Run.Dir, Tools: b.deps.Tools, Log: b.Run, Intact: b.BaselineIntact,
 		Dependencies: b.preFailingLast(),
+		Scenarioless: b.scenariolessRequest(),
 	}
+}
+
+func writePackageFacts(root, slug string, cfg *project.Config, intent *project.Intent) error {
+	if err := project.WritePackageFacts(root, slug, cfg); err != nil {
+		return err
+	}
+	if intent == nil || len(intent.Acceptance) != 0 || !featureAbsent(root, slug) || !review.IsRequestIntent(intent.Text) {
+		return nil
+	}
+	path := filepath.Join(root, ".kogen/local/packages", slug+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	doc["package_state"] = "valid"
+	return atomicJSON(path, doc)
 }
 
 // PassFeedback is what goes back to the repair owner after a red pass; completion names the

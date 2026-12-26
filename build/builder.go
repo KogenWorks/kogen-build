@@ -15,18 +15,47 @@ import (
 	"github.com/KogenAI/kogen-loop/provider"
 	"github.com/KogenAI/kogen-loop/sys"
 	"github.com/KogenAI/kogen-loop/tools"
+	"github.com/KogenAI/kogen-review/review"
 	"github.com/KogenAI/kogen-verification/verify"
 )
 
+// openingBlocks are the input_text blocks of a builder's opening message, omitting an empty
+// dynamic block.
+func openingBlocks(stable, dynamic string) []any {
+	if dynamic == "" {
+		return []any{map[string]any{"type": "input_text", "text": stable}}
+	}
+	return provider.ContractBlocks(stable, dynamic)
+}
+
+// markdownFence returns a backtick fence longer than any run of backticks in text (at least 3).
+func markdownFence(text string) string {
+	longest, run := 0, 0
+	for i := 0; i < len(text); i++ {
+		if text[i] == '`' {
+			run++
+			if run > longest {
+				longest = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	if longest < 2 {
+		return "```"
+	}
+	return strings.Repeat("`", longest+1)
+}
+
 // openingMessage is the builder's first message (LOOP-2) as the native conversation opens
-// with it: the brief as two input_text blocks (the stable authority and the dynamic evidence
-// behind it).
+// with it: the brief as one or two input_text blocks (the stable authority and any non-empty
+// dynamic evidence behind it).
 func (b *Attempt) openingMessage() ([]any, error) {
 	brief, err := b.brief()
 	if err != nil {
 		return nil, err
 	}
-	return provider.ContractBlocks(brief.Stable, brief.Dynamic), nil
+	return openingBlocks(brief.Stable, brief.Dynamic), nil
 }
 
 // brief is the task of the builder (LOOP-2), whichever executor does the work: the Intent,
@@ -38,20 +67,9 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	if t, err := readFile(b.Root, project.ModelPath(b.Slug)); err == nil {
 		modelText = "\n# model.qnt\n\n```quint\n" + string(t) + "```\n"
 	}
-	feature, err := readFile(b.Root, project.FeaturePath(b.Slug))
-	if err != nil {
-		if !b.pureRemoval() {
-			return executor.Brief{}, err
-		}
-		feature = []byte("# none: this Intent is a pure removal without acceptance.feature; the one-time proofs of its Intent are verified in every pass\n")
-	}
 	knowledge := ""
 	if t, err := readFile(b.Root, ".kogen/local/knowledge/build.md"); err == nil {
 		knowledge = "# Knowledge for the Build phase (.kogen/local/knowledge/build.md)\n\n" + string(t) + "\n\n"
-	}
-	readme := "(no README.md)"
-	if t, err := readFile(b.Root, "README.md"); err == nil {
-		readme = string(t)
 	}
 	var checks []string
 	for _, c := range b.Config.Checks {
@@ -59,10 +77,6 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	}
 	for _, p := range oneTimeProofs(b.IntentText) {
 		checks = append(checks, "one-time proof "+p.Name+": "+p.Run)
-	}
-	acceptanceRun := ""
-	if b.Config.Acceptance != nil {
-		acceptanceRun = b.Config.Acceptance.Run
 	}
 	var baseline []string
 	for _, p := range b.builderProtected() {
@@ -83,6 +97,53 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		transition = "# Exact protected replacements\n\n" +
 			"Build has already written the approved final bytes of these files: " + strings.Join(paths, ", ") +
 			". Leave them and the proposal in " + project.IntentDir(b.Slug) + "/protected-changes.json untouched. Build verifies them before independent Review.\n\n"
+	}
+	if review.IsRequestIntent(b.intent.Text) {
+		fence := markdownFence(b.intent.Text)
+		intentBody := b.intent.Text
+		if !strings.HasSuffix(intentBody, "\n") {
+			intentBody += "\n"
+		}
+		leanModel := ""
+		if modelText != "" {
+			leanModel = strings.TrimPrefix(modelText, "\n") + "\n"
+		}
+		nav := b.State.Navigation()
+		if nav != "" {
+			nav += "\n"
+		}
+		stable := "# Intent: " + b.intent.Title + "\n\n" +
+			fence + "markdown\n" + intentBody + fence + "\n\n" +
+			knowledge +
+			leanModel +
+			nav +
+			"# Configured commands\n\n" +
+			"setup: " + inspectStrings(b.Config.Setup) + "\n" +
+			"fix (run once after each of your rounds): " + inspectStrings(b.Config.Fix) + "\n" +
+			"checks: " + strings.Join(checks, "; ") + "\n\n" +
+			transition +
+			"# Protected paths (never edit)\n\n" +
+			protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
+			manifestNotice + "\n\n" +
+			"# Working rules\n\n" +
+			silencingNotice + "\n\n" +
+			sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
+		return executor.Brief{Stable: stable, Dynamic: b.baselineText(), Lean: true}, nil
+	}
+	feature, err := readFile(b.Root, project.FeaturePath(b.Slug))
+	if err != nil {
+		if !b.pureRemoval() {
+			return executor.Brief{}, err
+		}
+		feature = []byte("# none: this Intent is a pure removal without acceptance.feature; the one-time proofs of its Intent are verified in every pass\n")
+	}
+	readme := "(no README.md)"
+	if t, err := readFile(b.Root, "README.md"); err == nil {
+		readme = string(t)
+	}
+	acceptanceRun := ""
+	if b.Config.Acceptance != nil {
+		acceptanceRun = b.Config.Acceptance.Run
 	}
 	featurePath := project.FeaturePath(b.Slug)
 	acceptanceLine := "acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n\n"

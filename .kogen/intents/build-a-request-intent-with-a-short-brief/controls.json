@@ -1,0 +1,101 @@
+{
+  "correct": {
+    "files": {
+      "go.mod": "module github.com/KogenAI/kogen-build\n\ngo 1.27.2\n\nrequire (\n\tgithub.com/KogenAI/kogen-coordinator v0.0.0-20261223095019-c700159d74cd\n\tgithub.com/KogenAI/kogen-executor v0.0.0-20261226040720-c8650ee652c8\n\tgithub.com/KogenAI/kogen-loop v0.0.0-20261218080211-79cf900bae06\n\tgithub.com/KogenAI/kogen-review v0.0.0-20261226042956-7fc199ba3f0f\n\tgithub.com/KogenAI/kogen-verification v0.0.0-20261226040224-f40ef2070e1e\n)\n\nrequire golang.org/x/text v0.43.0 // indirect\n",
+      "go.sum": "github.com/KogenAI/kogen-coordinator v0.0.0-20261221174219-eb4dee2db5a4 h1:RABjvQDBOIjZZ76YSrdkvmIXAR9CWBrGp/sc23nMCis=\ngithub.com/KogenAI/kogen-coordinator v0.0.0-20261221174219-eb4dee2db5a4/go.mod h1:SR9BBvnCfFrNHnL7J3D9lCicIubivffh21/q/4TXIFk=\ngithub.com/KogenAI/kogen-coordinator v0.0.0-20261223095019-c700159d74cd h1:/0oL4PIrbhRAGGCxhDIWHzA6C76j3QqxdyYYaR05Ptg=\ngithub.com/KogenAI/kogen-coordinator v0.0.0-20261223095019-c700159d74cd/go.mod h1:SR9BBvnCfFrNHnL7J3D9lCicIubivffh21/q/4TXIFk=\ngithub.com/KogenAI/kogen-executor v0.0.0-20261221174321-3559c334b6c8 h1:Uxp1zA4CEbuJg95bzQnFXfEygun1zd3fc9RWiqzWDlo=\ngithub.com/KogenAI/kogen-executor v0.0.0-20261221174321-3559c334b6c8/go.mod h1:WGMP4rLO/MzJEZm2XPKuoNXJoBzJtutrKl57AIGAiBo=\ngithub.com/KogenAI/kogen-executor v0.0.0-20261226040720-c8650ee652c8 h1:qMFNFYi4nVYKdT3FgKtI3E7h/+WYJOzVN7TyhCIWhiU=\ngithub.com/KogenAI/kogen-executor v0.0.0-20261226040720-c8650ee652c8/go.mod h1:WGMP4rLO/MzJEZm2XPKuoNXJoBzJtutrKl57AIGAiBo=\ngithub.com/KogenAI/kogen-loop v0.0.0-20261218080211-79cf900bae06 h1:cpXWUoGTVqV7mgohOv/0l27ol+erQ71FeQi63dNgKvk=\ngithub.com/KogenAI/kogen-loop v0.0.0-20261218080211-79cf900bae06/go.mod h1:yPduvTAVdxH5egqW82Uis/ZhemRb5gNSdzTll/f6bG0=\ngithub.com/KogenAI/kogen-review v0.0.0-20261224214456-c8beb3c6816a h1:DN4cxYAtkuCoduyWUPkBSHAiRBaA+Q/TS9PdG2+fnu8=\ngithub.com/KogenAI/kogen-review v0.0.0-20261224214456-c8beb3c6816a/go.mod h1:9XCVcGjT7WD2DSQBmjSlqGC2nurBGEml09N4AKErpNM=\ngithub.com/KogenAI/kogen-review v0.0.0-20261226042956-7fc199ba3f0f h1:kVd75itNWMp8+3HQD6ZjQLRVXks3aWfibRb7jU5ZCqg=\ngithub.com/KogenAI/kogen-review v0.0.0-20261226042956-7fc199ba3f0f/go.mod h1:YtMdYgWAq/HMN4f/8MISWuhtpd2foZAku0sctTAv+nY=\ngithub.com/KogenAI/kogen-verification v0.0.0-20261222174148-b2e7abe926a3 h1:aU1Rh4DZgEPk98OqRFoleSjqAxePmfC8JE0+OUpiugE=\ngithub.com/KogenAI/kogen-verification v0.0.0-20261222174148-b2e7abe926a3/go.mod h1:T8n9n5ILi+u9/xVkQWJHnys/Isc7cAeGyLFL3bJuOCU=\ngithub.com/KogenAI/kogen-verification v0.0.0-20261226040224-f40ef2070e1e h1:F9mnZeqdoN0g2EuJqfupLODMxJmF5qj+7Bbn/qR+Guo=\ngithub.com/KogenAI/kogen-verification v0.0.0-20261226040224-f40ef2070e1e/go.mod h1:T8n9n5ILi+u9/xVkQWJHnys/Isc7cAeGyLFL3bJuOCU=\ngolang.org/x/text v0.43.0 h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=\ngolang.org/x/text v0.43.0/go.mod h1:hbSIYA/amXcRXTFSZqh8tWHEoqRvvbKPJ2uz/KU+a+s=\n",
+      "build/build.go": {
+        "patch": "diff --git a/build/build.go b/build/build.go\nindex 4540680..8e69eed 100644\n--- a/build/build.go\n+++ b/build/build.go\n@@ -391,7 +391,11 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg\n \tif err != nil {\n \t\treturn err\n \t}\n-\tif err := project.WritePackageFacts(root, slug, cfg); err != nil {\n+\tif (&State{Root: root, Slug: slug, IntentText: intent.Text}).requestOnly() {\n+\t\tif err := writeValidPackageFacts(root, slug, cfg); err != nil {\n+\t\t\treturn err\n+\t\t}\n+\t} else if err := project.WritePackageFacts(root, slug, cfg); err != nil {\n \t\treturn err\n \t}\n \tif in.Context != nil {\n@@ -932,6 +936,7 @@ func (b *Attempt) verifyInput(n int) verify.Input {\n \t\tRoot: b.Root, Repo: b.repo, Config: b.Config, Intent: b.intent, Start: b.Start, Excluded: b.Excluded,\n \t\tN: n, RunDir: b.Run.Dir, Tools: b.deps.Tools, Log: b.Run, Intact: b.BaselineIntact,\n \t\tDependencies: b.preFailingLast(),\n+\t\tScenarioless: b.requestOnly(),\n \t}\n }\n \n"
+      },
+      "build/builder.go": {
+        "patch": "diff --git a/build/builder.go b/build/builder.go\nindex 95a5d8d..a6a2635 100644\n--- a/build/builder.go\n+++ b/build/builder.go\n@@ -26,7 +26,7 @@ func (b *Attempt) openingMessage() ([]any, error) {\n \tif err != nil {\n \t\treturn nil, err\n \t}\n-\treturn provider.ContractBlocks(brief.Stable, brief.Dynamic), nil\n+\treturn openingBlocks(brief), nil\n }\n \n // brief is the task of the builder (LOOP-2), whichever executor does the work: the Intent,\n@@ -40,7 +40,7 @@ func (b *Attempt) brief() (executor.Brief, error) {\n \t}\n \tfeature, err := readFile(b.Root, project.FeaturePath(b.Slug))\n \tif err != nil {\n-\t\tif !b.pureRemoval() {\n+\t\tif !b.scenarioless() {\n \t\t\treturn executor.Brief{}, err\n \t\t}\n \t\tfeature = []byte(\"# none: this Intent is a pure removal without acceptance.feature; the one-time proofs of its Intent are verified in every pass\\n\")\n@@ -94,6 +94,12 @@ func (b *Attempt) brief() (executor.Brief, error) {\n \t\t\treturn executor.Brief{}, err\n \t\t}\n \t}\n+\tif b.requestOnly() {\n+\t\tif b.Screen == nil {\n+\t\t\tacceptanceLine = \"\\n\"\n+\t\t}\n+\t\treturn b.requestBrief(knowledge+modelText, checks, acceptanceLine, transition, baseline), nil\n+\t}\n \tnotice := reuseExistingTestsNotice\n \tif b.ext == nil {\n \t\tnotice = strings.Replace(notice, \"Then call finish so Kogen's\", \"Kogen's\", 1)\n"
+      },
+      "build/design_comparison.go": {
+        "patch": "diff --git a/build/design_comparison.go b/build/design_comparison.go\nindex 6b42dad..d1b6468 100644\n--- a/build/design_comparison.go\n+++ b/build/design_comparison.go\n@@ -31,6 +31,9 @@ type designReference struct {\n // kogen-design-reference blocks that hold a JSON array of objects, read as the independent\n // review reads them: a block inside another fence declares nothing.\n func designReferences(text string) []designReference {\n+\tif requestIntent(text) {\n+\t\treturn nil\n+\t}\n \tvar out []designReference\n \tlines := strings.Split(strings.ReplaceAll(text, \"\\r\\n\", \"\\n\"), \"\\n\")\n \tfence := \"\" // the open fence of any other block\n"
+      },
+      "build/executor_native.go": {
+        "patch": "diff --git a/build/executor_native.go b/build/executor_native.go\nindex f7ac5da..6636d0d 100644\n--- a/build/executor_native.go\n+++ b/build/executor_native.go\n@@ -59,7 +59,7 @@ func (nativeExecutor) Describe() executor.Descriptor {\n // Start opens the native conversation with the brief as the opening message, byte for byte\n // the message the builder has always opened with.\n func (n nativeExecutor) Start(_ context.Context, t executor.Task, _ executor.Sink) (executor.Session, error) {\n-\topening := map[string]any{\"role\": \"user\", \"content\": provider.ContractBlocks(t.Brief.Stable, t.Brief.Dynamic)}\n+\topening := map[string]any{\"role\": \"user\", \"content\": openingBlocks(t.Brief)}\n \ts := n.b.nativeSession(append([]any{opening}, n.tail...), nil, nil)\n \ts.deadline = t.Deadline\n \treturn s, nil\n"
+      },
+      "build/goal.go": {
+        "patch": "diff --git a/build/goal.go b/build/goal.go\nindex af14741..9f16f80 100644\n--- a/build/goal.go\n+++ b/build/goal.go\n@@ -189,7 +189,7 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, b\n \t\tDiff: func(ctx context.Context) (string, error) {\n \t\t\treturn b.diffSoFar(), nil\n \t\t},\n-\t\tIntent: brief.Dynamic,\n+\t\tIntent: goalIntent(brief),\n \t}\n \treturn g, nil\n }\n"
+      },
+      "build/oneproofs.go": {
+        "patch": "diff --git a/build/oneproofs.go b/build/oneproofs.go\nindex d8e9e14..0af7c42 100644\n--- a/build/oneproofs.go\n+++ b/build/oneproofs.go\n@@ -8,11 +8,15 @@ import (\n \t\"os\"\n \t\"path/filepath\"\n \t\"regexp\"\n+\t\"slices\"\n \t\"strconv\"\n \t\"strings\"\n \n \t\"github.com/KogenAI/kogen-coordinator/project\"\n+\t\"github.com/KogenAI/kogen-executor/executor\"\n+\t\"github.com/KogenAI/kogen-loop/provider\"\n \t\"github.com/KogenAI/kogen-loop/sys\"\n+\t\"github.com/KogenAI/kogen-review/review\"\n \t\"github.com/KogenAI/kogen-verification/verify\"\n )\n \n@@ -40,6 +44,9 @@ var proofLineRe = regexp.MustCompile(\"^- (.+?): `([^`]+)`\\\\s*$\")\n \n // oneTimeProofs are the valid one-time proofs of the Intent text, in declaration order.\n func oneTimeProofs(text string) []project.Check {\n+\tif requestIntent(text) {\n+\t\treturn nil\n+\t}\n \tvar out []project.Check\n \tin := false\n \tfor _, line := range strings.Split(text, \"\\n\") {\n@@ -86,7 +93,7 @@ func missingAcceptance(root, slug string, intent *project.Intent) error {\n \tif intent != nil {\n \t\ttext = intent.Text\n \t}\n-\tif len(oneTimeProofs(text)) == 0 {\n+\tif len(oneTimeProofs(text)) == 0 && !requestIntent(text) {\n \t\treturn sys.Fail(\"intent\", \"missing_acceptance\", project.FeaturePath(slug)+\" does not exist and the Intent declares no one-time proof (a bullet `- <name>: `<command>`` under ## One-time proofs); add the acceptance feature or a one-time proof\", 1)\n \t}\n \treturn nil\n@@ -240,3 +247,88 @@ func withoutProofs(p *verify.Pass, proofs []project.Check) (verify.Pass, bool) {\n \tbase.Checks = p.Checks[:len(p.Checks)-len(proofs)]\n \treturn base, true\n }\n+\n+const workingRules = `Change the current implementation and its owning tests in place; add the tests the Intent asks for and remove code the change retires. Run the affected tests before you finish; Kogen runs every configured check after you.`\n+\n+func requestIntent(text string) bool {\n+\treturn review.IsRequestIntent(text)\n+}\n+\n+func (s *State) requestOnly() bool {\n+\tif !requestIntent(s.IntentText) || !featureAbsent(s.Root, s.Slug) {\n+\t\treturn false\n+\t}\n+\tintent, err := stateIntent(s)\n+\treturn err == nil && len(intent.Acceptance) == 0\n+}\n+\n+func (s *State) scenarioless() bool {\n+\treturn s.requestOnly() || s.pureRemoval()\n+}\n+\n+func (b *Attempt) requestBrief(authority string, checks []string, acceptanceLine, transition string, baseline []string) executor.Brief {\n+\tfence := \"```\"\n+\tfor strings.Contains(b.intent.Text, fence) {\n+\t\tfence += \"`\"\n+\t}\n+\tintentBody := strings.TrimSuffix(b.intent.Text, \"\\n\") + \"\\n\"\n+\tstable := \"# Intent: \" + b.intent.Title + \"\\n\\n\" +\n+\t\tfence + \"markdown\\n\" + intentBody + fence + \"\\n\\n\" +\n+\t\tauthority + \"\\n\" +\n+\t\tb.State.Navigation() + \"\\n\" +\n+\t\t\"# Configured commands\\n\\n\" +\n+\t\t\"setup: \" + inspectStrings(b.Config.Setup) + \"\\n\" +\n+\t\t\"fix (run once after each of your rounds): \" + inspectStrings(b.Config.Fix) + \"\\n\" +\n+\t\t\"checks: \" + strings.Join(checks, \"; \") + \"\\n\" +\n+\t\tacceptanceLine +\n+\t\ttransition +\n+\t\t\"# Protected paths (never edit)\\n\\n\" + strings.Join(baseline, \"\\n\") + \"\\n\\n\" +\n+\t\t\"# Working rules\\n\\n\" + workingRules + \" \" + silencingNotice + \"\\n\\n\" +\n+\t\tsharedSupportNotice + \"\\n\\n\" + b.historyNotice() + \"\\n\\n\"\n+\treturn executor.Brief{Stable: stable, Dynamic: b.baselineText(), Lean: true}\n+}\n+\n+func openingBlocks(brief executor.Brief) []any {\n+\tblocks := provider.ContractBlocks(brief.Stable, brief.Dynamic)\n+\tif brief.Dynamic == \"\" {\n+\t\treturn blocks[:1]\n+\t}\n+\treturn blocks\n+}\n+\n+func goalIntent(brief executor.Brief) string {\n+\tif brief.Lean {\n+\t\treturn strings.TrimSpace(brief.Stable + \"\\n\\n\" + brief.Dynamic)\n+\t}\n+\treturn brief.Dynamic\n+}\n+\n+type validPackageFacts struct {\n+\tCheckoutID   string   `json:\"checkout_id\"`\n+\tPaths        []string `json:\"paths\"`\n+\tSHA256       string   `json:\"sha256\"`\n+\tPackageState string   `json:\"package_state\"`\n+}\n+\n+func writeValidPackageFacts(root, slug string, cfg *project.Config) error {\n+\tpaths, err := project.Baseline(root, slug, cfg)\n+\tif err != nil {\n+\t\treturn err\n+\t}\n+\tpaths = slices.Clone(paths)\n+\tslices.Sort(paths)\n+\tcheckout, err := project.Checkout(root)\n+\tif err != nil {\n+\t\treturn err\n+\t}\n+\tdir := filepath.Join(root, \".kogen/local/packages\")\n+\tif err := os.MkdirAll(dir, 0o777); err != nil {\n+\t\treturn err\n+\t}\n+\treturn project.WriteJSONAtomic(filepath.Join(dir, slug+\".json\"), validPackageFacts{\n+\t\tCheckoutID:   checkout.ID,\n+\t\tPaths:        paths,\n+\t\tSHA256:       project.Hash(root, paths),\n+\t\tPackageState: \"valid\",\n+\t})\n+}\n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "omit-scenarioless-in-verify-input",
+      "scenario": "Request Intent builds without acceptance.feature and gets a lean brief",
+      "step": "Then build-a-request-intent-with-a-short-brief: the Build succeeds and commits the candidate",
+      "files": {
+        "build/build.go": {
+          "patch": "diff --git a/build/build.go b/build/build.go\nindex 8e69eed..eaa9796 100644\n--- a/build/build.go\n+++ b/build/build.go\n@@ -936,7 +936,6 @@ func (b *Attempt) verifyInput(n int) verify.Input {\n \t\tRoot: b.Root, Repo: b.repo, Config: b.Config, Intent: b.intent, Start: b.Start, Excluded: b.Excluded,\n \t\tN: n, RunDir: b.Run.Dir, Tools: b.deps.Tools, Log: b.Run, Intact: b.BaselineIntact,\n \t\tDependencies: b.preFailingLast(),\n-\t\tScenarioless: b.requestOnly(),\n \t}\n }\n \n"
+        }
+      }
+    },
+    {
+      "name": "write-invalid-package-facts-for-request-intent",
+      "scenario": "Request Intent builds without acceptance.feature and gets a lean brief",
+      "step": "And build-a-request-intent-with-a-short-brief: package facts record package_state as valid",
+      "files": {
+        "build/build.go": {
+          "patch": "diff --git a/build/build.go b/build/build.go\nindex 8e69eed..fbcb295 100644\n--- a/build/build.go\n+++ b/build/build.go\n@@ -391,11 +391,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg\n \tif err != nil {\n \t\treturn err\n \t}\n-\tif (&State{Root: root, Slug: slug, IntentText: intent.Text}).requestOnly() {\n-\t\tif err := writeValidPackageFacts(root, slug, cfg); err != nil {\n-\t\t\treturn err\n-\t\t}\n-\t} else if err := project.WritePackageFacts(root, slug, cfg); err != nil {\n+\tif err := project.WritePackageFacts(root, slug, cfg); err != nil {\n \t\treturn err\n \t}\n \tif in.Context != nil {\n"
+        }
+      }
+    },
+    {
+      "name": "send-empty-dynamic-text-block",
+      "scenario": "Request Intent builds without acceptance.feature and gets a lean brief",
+      "step": "And build-a-request-intent-with-a-short-brief: the builder opening request has one non-empty text block without README, testing rules, source provenance, acceptance feature, file list, or screen script lines",
+      "files": {
+        "build/executor_native.go": {
+          "patch": "diff --git a/build/executor_native.go b/build/executor_native.go\nindex 6636d0d..f7ac5da 100644\n--- a/build/executor_native.go\n+++ b/build/executor_native.go\n@@ -59,7 +59,7 @@ func (nativeExecutor) Describe() executor.Descriptor {\n // Start opens the native conversation with the brief as the opening message, byte for byte\n // the message the builder has always opened with.\n func (n nativeExecutor) Start(_ context.Context, t executor.Task, _ executor.Sink) (executor.Session, error) {\n-\topening := map[string]any{\"role\": \"user\", \"content\": openingBlocks(t.Brief)}\n+\topening := map[string]any{\"role\": \"user\", \"content\": provider.ContractBlocks(t.Brief.Stable, t.Brief.Dynamic)}\n \ts := n.b.nativeSession(append([]any{opening}, n.tail...), nil, nil)\n \ts.deadline = t.Deadline\n \treturn s, nil\n"
+        }
+      }
+    },
+    {
+      "name": "fixed-three-backtick-fence",
+      "scenario": "Request Intent builds without acceptance.feature and gets a lean brief",
+      "step": "And build-a-request-intent-with-a-short-brief: the builder opening request widens the Intent fence so configured commands, protected paths, and working rules stay outside any code fence",
+      "files": {
+        "build/oneproofs.go": {
+          "patch": "diff --git a/build/oneproofs.go b/build/oneproofs.go\nindex 0af7c42..e3b43fc 100644\n--- a/build/oneproofs.go\n+++ b/build/oneproofs.go\n@@ -268,9 +268,6 @@ func (s *State) scenarioless() bool {\n \n func (b *Attempt) requestBrief(authority string, checks []string, acceptanceLine, transition string, baseline []string) executor.Brief {\n \tfence := \"```\"\n-\tfor strings.Contains(b.intent.Text, fence) {\n-\t\tfence += \"`\"\n-\t}\n \tintentBody := strings.TrimSuffix(b.intent.Text, \"\\n\") + \"\\n\"\n \tstable := \"# Intent: \" + b.intent.Title + \"\\n\\n\" +\n \t\tfence + \"markdown\\n\" + intentBody + fence + \"\\n\\n\" +\n"
+        }
+      }
+    },
+    {
+      "name": "stall-recovery-uses-empty-dynamic-only",
+      "scenario": "Native stall recovery carries the whole brief for a request Intent",
+      "step": "Then build-a-request-intent-with-a-short-brief: the recovery conversation receives the Intent, configured commands, protected paths, and working rules",
+      "files": {
+        "build/goal.go": {
+          "patch": "diff --git a/build/goal.go b/build/goal.go\nindex 9f16f80..af14741 100644\n--- a/build/goal.go\n+++ b/build/goal.go\n@@ -189,7 +189,7 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, b\n \t\tDiff: func(ctx context.Context) (string, error) {\n \t\t\treturn b.diffSoFar(), nil\n \t\t},\n-\t\tIntent: goalIntent(brief),\n+\t\tIntent: brief.Dynamic,\n \t}\n \treturn g, nil\n }\n"
+        }
+      }
+    },
+    {
+      "name": "treat-any-request-heading-as-request-intent",
+      "scenario": "Standard Intent with a Request heading keeps the whole brief",
+      "step": "And build-a-request-intent-with-a-short-brief: the standard Intent builds with the full two-block brief including README, testing rules, source provenance, acceptance feature, and file list",
+      "files": {
+        "build/oneproofs.go": {
+          "patch": "diff --git a/build/oneproofs.go b/build/oneproofs.go\nindex 0af7c42..1ea742b 100644\n--- a/build/oneproofs.go\n+++ b/build/oneproofs.go\n@@ -255,6 +255,9 @@ func requestIntent(text string) bool {\n }\n \n func (s *State) requestOnly() bool {\n+\tif strings.Contains(s.IntentText, \"## Request\") {\n+\t\treturn true\n+\t}\n \tif !requestIntent(s.IntentText) || !featureAbsent(s.Root, s.Slug) {\n \t\treturn false\n \t}\n"
+        }
+      }
+    },
+    {
+      "name": "parse-quoted-one-time-proofs-and-design-references",
+      "scenario": "Request Intent builds without acceptance.feature and gets a lean brief",
+      "step": "Then build-a-request-intent-with-a-short-brief: the Build succeeds and commits the candidate",
+      "files": {
+        "build/oneproofs.go": {
+          "patch": "diff --git a/build/oneproofs.go b/build/oneproofs.go\nindex 0af7c42..62464cf 100644\n--- a/build/oneproofs.go\n+++ b/build/oneproofs.go\n@@ -44,9 +44,6 @@ var proofLineRe = regexp.MustCompile(\"^- (.+?): `([^`]+)`\\\\s*$\")\n \n // oneTimeProofs are the valid one-time proofs of the Intent text, in declaration order.\n func oneTimeProofs(text string) []project.Check {\n-\tif requestIntent(text) {\n-\t\treturn nil\n-\t}\n \tvar out []project.Check\n \tin := false\n \tfor _, line := range strings.Split(text, \"\\n\") {\n"
+        },
+        "build/design_comparison.go": {
+          "patch": "diff --git a/build/design_comparison.go b/build/design_comparison.go\nindex d1b6468..6b42dad 100644\n--- a/build/design_comparison.go\n+++ b/build/design_comparison.go\n@@ -31,9 +31,6 @@ type designReference struct {\n // kogen-design-reference blocks that hold a JSON array of objects, read as the independent\n // review reads them: a block inside another fence declares nothing.\n func designReferences(text string) []designReference {\n-\tif requestIntent(text) {\n-\t\treturn nil\n-\t}\n \tvar out []designReference\n \tlines := strings.Split(strings.ReplaceAll(text, \"\\r\\n\", \"\\n\"), \"\\n\")\n \tfence := \"\" // the open fence of any other block\n"
+        }
+      }
+    }
+  ]
+}
