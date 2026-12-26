@@ -189,7 +189,7 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, b
 		Diff: func(ctx context.Context) (string, error) {
 			return b.diffSoFar(), nil
 		},
-		Intent: brief.Dynamic,
+		Intent: goalIntent(brief),
 	}
 	return g, nil
 }

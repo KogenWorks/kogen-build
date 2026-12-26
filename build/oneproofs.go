@@ -40,6 +40,9 @@ var proofLineRe = regexp.MustCompile("^- (.+?): `([^`]+)`\\s*$")
 
 // oneTimeProofs are the valid one-time proofs of the Intent text, in declaration order.
 func oneTimeProofs(text string) []project.Check {
+	if requestIntent(text) {
+		return nil
+	}
 	var out []project.Check
 	in := false
 	for _, line := range strings.Split(text, "\n") {
@@ -86,7 +89,7 @@ func missingAcceptance(root, slug string, intent *project.Intent) error {
 	if intent != nil {
 		text = intent.Text
 	}
-	if len(oneTimeProofs(text)) == 0 {
+	if len(oneTimeProofs(text)) == 0 && !requestIntent(text) {
 		return sys.Fail("intent", "missing_acceptance", project.FeaturePath(slug)+" does not exist and the Intent declares no one-time proof (a bullet `- <name>: `<command>`` under ## One-time proofs); add the acceptance feature or a one-time proof", 1)
 	}
 	return nil

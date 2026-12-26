@@ -31,6 +31,9 @@ type designReference struct {
 // kogen-design-reference blocks that hold a JSON array of objects, read as the independent
 // review reads them: a block inside another fence declares nothing.
 func designReferences(text string) []designReference {
+	if requestIntent(text) {
+		return nil
+	}
 	var out []designReference
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	fence := "" // the open fence of any other block

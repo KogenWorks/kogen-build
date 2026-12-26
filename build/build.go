@@ -391,7 +391,11 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if err != nil {
 		return err
 	}
-	if err := project.WritePackageFacts(root, slug, cfg); err != nil {
+	if (&State{Root: root, Slug: slug, IntentText: intent.Text}).requestOnly() {
+		if err := writeValidPackageFacts(root, slug, cfg); err != nil {
+			return err
+		}
+	} else if err := project.WritePackageFacts(root, slug, cfg); err != nil {
 		return err
 	}
 	if in.Context != nil {
@@ -932,6 +936,7 @@ func (b *Attempt) verifyInput(n int) verify.Input {
 		Root: b.Root, Repo: b.repo, Config: b.Config, Intent: b.intent, Start: b.Start, Excluded: b.Excluded,
 		N: n, RunDir: b.Run.Dir, Tools: b.deps.Tools, Log: b.Run, Intact: b.BaselineIntact,
 		Dependencies: b.preFailingLast(),
+		Scenarioless: b.requestOnly(),
 	}
 }
 

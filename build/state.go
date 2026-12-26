@@ -102,7 +102,7 @@ func validItems(items []any) bool {
 func expectedScenarios(s *State) ([]project.Scenario, bool) {
 	feature, err := readFile(s.Root, project.FeaturePath(s.Slug))
 	if err != nil {
-		if s.pureRemoval() {
+		if s.scenarioless() {
 			return []project.Scenario{}, true
 		}
 		return nil, false

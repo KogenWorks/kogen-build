@@ -26,7 +26,7 @@ func (b *Attempt) openingMessage() ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return provider.ContractBlocks(brief.Stable, brief.Dynamic), nil
+	return openingBlocks(brief), nil
 }
 
 // brief is the task of the builder (LOOP-2), whichever executor does the work: the Intent,
@@ -40,7 +40,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	}
 	feature, err := readFile(b.Root, project.FeaturePath(b.Slug))
 	if err != nil {
-		if !b.pureRemoval() {
+		if !b.scenarioless() {
 			return executor.Brief{}, err
 		}
 		feature = []byte("# none: this Intent is a pure removal without acceptance.feature; the one-time proofs of its Intent are verified in every pass\n")
@@ -93,6 +93,12 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		if acceptanceLine, err = b.screenSection(); err != nil {
 			return executor.Brief{}, err
 		}
+	}
+	if b.requestOnly() {
+		if b.Screen == nil {
+			acceptanceLine = "\n"
+		}
+		return b.requestBrief(knowledge+modelText, checks, acceptanceLine, transition, baseline), nil
 	}
 	notice := reuseExistingTestsNotice
 	if b.ext == nil {

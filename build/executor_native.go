@@ -59,7 +59,7 @@ func (nativeExecutor) Describe() executor.Descriptor {
 // Start opens the native conversation with the brief as the opening message, byte for byte
 // the message the builder has always opened with.
 func (n nativeExecutor) Start(_ context.Context, t executor.Task, _ executor.Sink) (executor.Session, error) {
-	opening := map[string]any{"role": "user", "content": provider.ContractBlocks(t.Brief.Stable, t.Brief.Dynamic)}
+	opening := map[string]any{"role": "user", "content": openingBlocks(t.Brief)}
 	s := n.b.nativeSession(append([]any{opening}, n.tail...), nil, nil)
 	s.deadline = t.Deadline
 	return s, nil
