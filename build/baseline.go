@@ -200,7 +200,7 @@ func (b *Attempt) recordBaseline(ctx context.Context) error {
 func (b *Attempt) baselineFailures() []verify.CommandResult {
 	var out []verify.CommandResult
 	for _, r := range b.CheckBaseline {
-		if r.Status != 0 && r.Name != addedSilencingCheck {
+		if r.Status != 0 && !isSyntheticCheck(r.Name) {
 			out = append(out, r)
 		}
 	}

@@ -111,7 +111,7 @@ var mask = (*verify.Redactor)(nil).Redact
 
 func hostFailed(pass verify.Pass) bool {
 	return slices.ContainsFunc(pass.Checks, func(r verify.CommandResult) bool {
-		if r.Name == addedSilencingCheck {
+		if isSyntheticCheck(r.Name) {
 			return false
 		}
 		_, ok := verify.EnvFailure(r)

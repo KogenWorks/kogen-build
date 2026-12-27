@@ -8,6 +8,8 @@ const (
 
 	silencingNotice = `When a check reports a finding, repair the code. Never add a comment or annotation that silences a check, and never change a lint configuration to get a pass; Kogen refuses both unless the approved Intent permits that exact rule and file.`
 
+	commentsNotice = `Write no code comments in source or tests: no inline comments, no doc comments (also not above unexported or private names, package clauses or tests) and no TODOs, unless the approved Intent asks for one. Put what a comment would say into names. Keep existing comments, updating one only where your change makes it false. Kogen refuses a candidate that adds comment lines.`
+
 	sharedSupportNotice = `Shared test support is not edited unless the Intent names it: the files every test loads (the suite's entry or bootstrap file, shared helper and support modules, the test-environment configuration and dependency manifests) stay as they are, because an edit that makes your own tests pass can break other tests or the collection of results. When your tests need different behaviour from a shared helper, add a helper beside your own new test files (a new file, a local override, or inline code in the test) and leave the shared file byte-identical.`
 
 	historicalFilesNotice = `Files in another Intent's folder under .kogen/intents are never edited or deleted. Step files and drivers in features/steps named after another Intent are never edited or deleted. A new step file needs its own world key rather than a shared fixture key. The Intent's own folder under .kogen/intents and newly added files remain editable.`

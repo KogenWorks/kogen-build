@@ -86,6 +86,10 @@ func formatSilencingResult(res silencing.Result) string {
 	return strings.Join(lines, "\n")
 }
 
+func isSyntheticCheck(name string) bool {
+	return name == addedSilencingCheck || name == addedCommentsCheck
+}
+
 func cutRunes(s string, max int) string {
 	r := []rune(s)
 	if len(r) <= max {

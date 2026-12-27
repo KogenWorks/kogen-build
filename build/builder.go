@@ -127,6 +127,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			manifestNotice + "\n\n" +
 			"# Working rules\n\n" +
 			silencingNotice + "\n\n" +
+			commentsNotice + "\n\n" +
 			sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
 		return executor.Brief{Stable: stable, Dynamic: b.baselineText(), Lean: true}, nil
 	}
@@ -181,6 +182,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
 		manifestNotice + "\n\n" +
 		silencingNotice + "\n\n" +
+		commentsNotice + "\n\n" +
 		sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
 	files, err := b.repo.OK("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
@@ -373,6 +375,16 @@ func (b *Attempt) stopBlocked(args map[string]any, recorded func()) error {
 	var paths []string
 	for _, p := range args["paths"].([]any) {
 		paths = append(paths, p.(string))
+	}
+	perms, err := b.commentPermissionNeedsRewrite(paths, args["reason"].(string))
+	if err != nil {
+		return err
+	}
+	if len(perms) > 0 {
+		e := sys.Fail("request", "needs_rewrite",
+			"BUILDER-REPORTED: the approved Intent asks for comments without permission; add to the request: "+strings.Join(perms, " "), 1)
+		e.Lines = append(append([]string{"paths: " + strings.Join(paths, ", ")}, perms...), "evidence: "+tools.Cut(args["evidence"].(string)))
+		return e
 	}
 	e := sys.Fail("candidate", "build_blocked",
 		"BUILDER-REPORTED protected-baseline contradiction; edits are left in place; this report is not independently proven", 1)
