@@ -237,7 +237,7 @@ func buildRun(ctx context.Context, s *sys.Session, in Input, out **Attempt) erro
 // cleanPaths is the Git rule of a Build (GIT-1): only this Intent's folder and acceptance
 // files, and other Intents' own folders, may be uncommitted; other Intents stay out of the
 // candidate and the commit (VER-10). It returns the folders to exclude.
-func cleanPaths(repo *git.Repo, intent *project.Intent) ([]string, error) {
+func cleanPaths(repo *git.Repo, intent *project.Intent, provided []string) ([]string, error) {
 	changed, err := repo.ChangedPaths()
 	if err != nil {
 		return nil, err
@@ -250,7 +250,7 @@ func cleanPaths(repo *git.Repo, intent *project.Intent) ([]string, error) {
 		}
 	}
 	for _, p := range changed {
-		if !slices.Contains(other, p) && !slices.Contains(intent.Acceptance, p) && !strings.HasPrefix(p, own) {
+		if !slices.Contains(other, p) && !slices.Contains(intent.Acceptance, p) && !strings.HasPrefix(p, own) && !slices.Contains(provided, p) {
 			dirty = append(dirty, p)
 		}
 	}
@@ -342,7 +342,11 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if err := missingAcceptance(root, slug, intent); err != nil {
 		return err
 	}
-	excluded, err := cleanPaths(repo, intent)
+	provided, err := providedFiles(repo, slug)
+	if err != nil {
+		return err
+	}
+	excluded, err := cleanPaths(repo, intent, provided)
 	if err != nil {
 		return err
 	}
@@ -441,6 +445,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if studio != nil {
 		b.StudioRules = studio.receipt
 	}
+	b.protectProvided(provided)
 	if err := b.openScreen(); err != nil {
 		return err
 	}

@@ -112,10 +112,14 @@ func (b *Attempt) protectScreenFiles() error {
 // projectBaseline is the recorded baseline as far as the project's baseline lists it: without
 // the files a screen Build added.
 func (s *State) projectBaseline() []string {
-	if s.Screen == nil {
+	added := s.Provided
+	if s.Screen != nil {
+		added = slices.Concat(s.Screen.Protected, s.Provided)
+	}
+	if len(added) == 0 {
 		return s.Baseline
 	}
-	return slices.DeleteFunc(slices.Clone(s.Baseline), func(p string) bool { return slices.Contains(s.Screen.Protected, p) })
+	return slices.DeleteFunc(slices.Clone(s.Baseline), func(p string) bool { return slices.Contains(added, p) })
 }
 
 // retiredDeletion is whether p is a protected file of a screen Build that the approved Intent

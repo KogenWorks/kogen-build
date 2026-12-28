@@ -6,11 +6,14 @@ Before creating `.kogen/local/runs/<id>`, `build.Build` refuses:
 
 - an unapproved Intent (`intent/not_approved`, exit `5`),
 - an Intent modified after approval (`intent/changed_since_approval`, exit `1`),
-- a dirty working tree outside Intent files (`environment/dirty_tree`, exit `5`),
+- a dirty working tree outside Intent files and provided files (`environment/dirty_tree`, exit `5`),
+- a provided file that is missing, changed or reached through a symlink, or a listed path that is not clean and relative or is inside `.git` or `.kogen` at any depth (`environment/provided_files`, exit `5`),
 - a missing `acceptance.feature` on a non-request Intent without valid one-time proofs (`intent/missing_acceptance`, exit `1`),
 - a repository without Git commit identity (`environment/git_identity_missing`, exit `3`).
 
 None of these refusals creates a run folder or moves HEAD.
+
+A provided file is one that `<git directory>/kogen-provided/<slug>.json` lists with its SHA-256. The Build may start with it uncommitted, protects it like the baseline and commits it in the Build commit. Nothing else commits it.
 
 ## Native Build landing and already-present handling (`@BLD-2`)
 
