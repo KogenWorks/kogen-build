@@ -53,6 +53,7 @@ type Attempt struct {
 	reviewEvidence any
 
 	s                *sys.Session
+	setupFailing     *verify.CommandResult
 	blockerNote      string // invalid external blocker claim to prefix the next feedback
 	deps             Deps
 	observationEnv   []string // private Git object store during model-free preflight only
@@ -153,7 +154,7 @@ func recordOutcome(out *Outcome, b *Attempt, err error) {
 	out.Error = nil
 	errors.As(err, &out.Error)
 	if b != nil && out.Error != nil {
-		out.Error = b.stopError(out.Error)
+		out.Error = b.stopError(b.setupStillFails(out.Error))
 	}
 	if b == nil {
 		return
@@ -186,7 +187,7 @@ func conclude(s *sys.Session, pb **Attempt, err error) (int, error) {
 			refusal.Lines = append(refusal.Lines, noRunNotice)
 			return refusal.Exit, refusal
 		}
-		exit, herr := b.stopped(refusal)
+		exit, herr := b.stopped(b.setupStillFails(refusal))
 		if herr != nil {
 			return 70, herr
 		}
@@ -465,18 +466,21 @@ func (b *Attempt) begin(ctx context.Context) error {
 	if err := b.BaselineIntact(); err != nil {
 		return err
 	}
-	ready := b.readiness()
-	if err := ready.Setup(ctx, b.s, b.Root, false); err != nil {
+	if err := b.setupAtStart(ctx); err != nil {
 		return err
 	}
-	if err := verify.RequireTools(b.s, b.deps.Tools, b.Root, b.Config, true); err != nil {
-		return err
+	if b.SetupRepair == "" {
+		if err := verify.RequireTools(b.s, b.deps.Tools, b.Root, b.Config, true); err != nil {
+			return err
+		}
 	}
 	if err := b.BaselineIntact(); err != nil {
 		return err
 	}
-	if err := b.recordBaseline(ctx); err != nil {
-		return err
+	if b.SetupRepair == "" {
+		if err := b.recordBaseline(ctx); err != nil {
+			return err
+		}
 	}
 	if err := b.applyProtectedReplacements(); err != nil {
 		return err
@@ -916,11 +920,14 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 			return verify.Pass{}, err
 		}
 	}
-	if err := b.replay(ctx, &pass); err != nil {
-		return verify.Pass{}, err
-	}
-	if err := b.runProofs(ctx, &pass); err != nil {
-		return verify.Pass{}, err
+	b.setupOutcome(pass)
+	if !slices.ContainsFunc(pass.Setup, commandFailed) {
+		if err := b.replay(ctx, &pass); err != nil {
+			return verify.Pass{}, err
+		}
+		if err := b.runProofs(ctx, &pass); err != nil {
+			return verify.Pass{}, err
+		}
 	}
 	if err := b.checkAddedSilencing(&pass); err != nil {
 		return verify.Pass{}, err

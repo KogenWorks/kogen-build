@@ -276,6 +276,22 @@ Intent's prose are honored:
 A line in any other file, in a comment or in a finish message permits nothing, and a line with
 a mistake permits nothing.
 
+## Repairing a failing setup
+
+A `commands.setup` command that fails before the builder starts stops the Build as
+`environment/setup_failed`. An Intent that carries this standalone line, outside code blocks,
+repairs that failure through a Build instead:
+
+    This change repairs setup: <reason>.
+
+The builder then works on the tree as it is, with the failing command and its output in its brief,
+and no check baseline is taken. The whole setup runs on the candidate, first in the checkout and
+then in the clean copy the checks run in. While a command fails in the checkout, no fixer, check,
+acceptance or one-time proof runs; while one fails in the clean copy only, no check or one-time
+proof runs. Either way the failure goes back to the builder as an unmet item. A builder that stops with it still failing ends the Build
+as `candidate/setup_still_fails` and nothing is committed. When setup passes at the start the line
+changes nothing.
+
 ## Retiring historical material
 
 To authorize deletion, put standalone affirmative sentences in the approved Intent's prose,

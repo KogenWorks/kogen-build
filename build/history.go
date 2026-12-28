@@ -23,6 +23,28 @@ func retirementSentences(text string) (map[string]bool, map[string]bool, map[str
 	acceptance := regexp.MustCompile(`^This change retires the acceptance scenarios of Intent ([a-z0-9][a-z0-9-]*)\.$`)
 	file := regexp.MustCompile(`^This change retires ([a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)+)\.$`)
 	scenario := regexp.MustCompile(`^This change retires scenario (.+) of Intent ([a-z0-9][a-z0-9-]*)\.$`)
+	for _, line := range proseLines(text) {
+		if strings.Contains(line, "`") {
+			continue
+		}
+		if m := owner.FindStringSubmatch(line); m != nil {
+			owners[m[1]] = true
+		} else if m := acceptance.FindStringSubmatch(line); m != nil {
+			files[".kogen/intents/"+m[1]+"/acceptance.feature"] = true
+		} else if m := file.FindStringSubmatch(line); m != nil && path.Clean(m[1]) == m[1] {
+			files[m[1]] = true
+		} else if m := scenario.FindStringSubmatch(line); m != nil {
+			if scenarios[m[2]] == nil {
+				scenarios[m[2]] = map[string]bool{}
+			}
+			scenarios[m[2]][m[1]] = true
+		}
+	}
+	return owners, files, scenarios
+}
+
+func proseLines(text string) []string {
+	var lines []string
 	fence := byte(0)
 	fenceLen := 0
 	inComment := false
@@ -58,24 +80,9 @@ func retirementSentences(text string) (map[string]bool, map[string]bool, map[str
 		if fence != 0 || indent >= 4 || strings.HasPrefix(line, "\t") {
 			continue
 		}
-		line = strings.TrimSpace(line)
-		if strings.Contains(line, "`") {
-			continue
-		}
-		if m := owner.FindStringSubmatch(line); m != nil {
-			owners[m[1]] = true
-		} else if m := acceptance.FindStringSubmatch(line); m != nil {
-			files[".kogen/intents/"+m[1]+"/acceptance.feature"] = true
-		} else if m := file.FindStringSubmatch(line); m != nil && path.Clean(m[1]) == m[1] {
-			files[m[1]] = true
-		} else if m := scenario.FindStringSubmatch(line); m != nil {
-			if scenarios[m[2]] == nil {
-				scenarios[m[2]] = map[string]bool{}
-			}
-			scenarios[m[2]][m[1]] = true
-		}
+		lines = append(lines, strings.TrimSpace(line))
 	}
-	return owners, files, scenarios
+	return lines
 }
 
 // intentSlugs are the slugs of the Intent folders among paths, longest first: the longest

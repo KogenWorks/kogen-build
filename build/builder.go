@@ -129,7 +129,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			silencingNotice + "\n\n" +
 			commentsNotice + "\n\n" +
 			sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
-		return executor.Brief{Stable: stable, Dynamic: b.baselineText(), Lean: true}, nil
+		return executor.Brief{Stable: stable, Dynamic: b.setupRepairText() + b.baselineText(), Lean: true}, nil
 	}
 	feature, err := readFile(b.Root, project.FeaturePath(b.Slug))
 	if err != nil {
@@ -188,7 +188,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	if err != nil {
 		return executor.Brief{}, err
 	}
-	return executor.Brief{Stable: stable, Dynamic: b.baselineText() + fileIndex(files, b.intent.Text)}, nil
+	return executor.Brief{Stable: stable, Dynamic: b.setupRepairText() + b.baselineText() + fileIndex(files, b.intent.Text)}, nil
 }
 
 // drive is the builder's conversation (LOOP-1..7), whichever executor runs it: a round (the
@@ -459,7 +459,11 @@ func (b *Attempt) roundEnd(ctx context.Context) (feedback string, landed bool, e
 			return "", false, err
 		}
 	}
-	if b.ext != nil {
+	failed, err := b.repairedSetup(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if b.ext != nil && failed == nil {
 		if err := verify.Fix(ctx, b.s, in); err != nil {
 			return "", false, err
 		}
@@ -468,6 +472,13 @@ func (b *Attempt) roundEnd(ctx context.Context) (feedback string, landed bool, e
 	notice, check, err := b.noEditRound(stage)
 	if err != nil || !check {
 		return notice, false, err
+	}
+	if failed != nil {
+		feedback, err := b.setupFeedback(stage, *failed)
+		if err != nil {
+			return "", false, err
+		}
+		return b.reminded(feedback), false, nil
 	}
 	if stage != "" {
 		return b.stageGate(ctx)
@@ -582,6 +593,7 @@ func (b *Attempt) verifyStage(ctx context.Context, stage stageDef) (verify.Pass,
 	if err != nil {
 		return verify.Pass{}, err
 	}
+	b.setupOutcome(pass)
 	return pass, b.Track()
 }
 
@@ -603,11 +615,15 @@ func (b *Attempt) verifyAndReview(ctx context.Context, builderPass bool) (string
 	if err != nil || landed || b.design != nil {
 		return feedback, landed, err
 	}
+	return b.reminded(feedback), false, nil
+}
+
+func (b *Attempt) reminded(feedback string) string {
 	reminder := finishReminder
 	if b.ext == nil {
 		reminder = strings.Replace(reminder, "finish means", "done means", 1)
 	}
-	return feedback + "\n\n" + reminder, false, nil
+	return feedback + "\n\n" + reminder
 }
 
 // ---- resume of a conversation stage ----

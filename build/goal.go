@@ -29,6 +29,13 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 			return b.goalList(*last)
 		}
 	}
+	failed, err := b.repairedSetup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if failed != nil {
+		return b.repairList(*failed)
+	}
 	if err := verify.Fix(ctx, b.s, b.verifyInput(b.Pass)); err != nil {
 		return nil, err
 	}
@@ -47,6 +54,10 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return b.repairList(pass)
+}
+
+func (b *Attempt) repairList(pass verify.Pass) ([]string, error) {
 	b.goalPass = &pass
 	list, err := b.goalList(pass)
 	if len(list) != 0 && !hostFailed(pass) {
