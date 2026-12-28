@@ -990,7 +990,7 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the request Intent Build lands without acceptance\.feature and its opening brief omits README, testing rules, and file index, while the ordinary Intent brief includes all three$`),
+			re: regexp.MustCompile(`^the request Intent Build lands without acceptance\.feature, neither opening brief includes README, testing rules, or a file index, and only the ordinary Intent brief includes its acceptance feature$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				rReq := w.checks["req"].([]any)
 				rOrd := w.checks["ord"].([]any)
@@ -1021,9 +1021,12 @@ func makeBindings() []stepBinding {
 					if strings.Contains(reqBody, absent) {
 						t.Fatalf("request Intent brief unexpectedly contained %q", absent)
 					}
-					if !strings.Contains(ordBody, absent) {
-						t.Fatalf("ordinary Intent brief missing %q", absent)
+					if strings.Contains(ordBody, absent) {
+						t.Fatalf("ordinary Intent brief unexpectedly contained %q", absent)
 					}
+				}
+				if strings.Contains(reqBody, "# Acceptance feature") || !strings.Contains(ordBody, "# Acceptance feature") {
+					t.Fatalf("only the ordinary Intent brief carries the acceptance feature")
 				}
 			},
 		},

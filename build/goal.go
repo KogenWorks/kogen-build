@@ -180,12 +180,9 @@ func (b *Attempt) goalLoop(rd loop.Round, role project.Role, hooks loop.Hooks, b
 	if err != nil {
 		return nil, err
 	}
-	goalIntent := brief.Dynamic
-	if brief.Lean {
-		goalIntent = brief.Stable
-		if brief.Dynamic != "" {
-			goalIntent += "\n\n" + brief.Dynamic
-		}
+	goalIntent := brief.Stable
+	if brief.Dynamic != "" {
+		goalIntent += "\n\n" + brief.Dynamic
 	}
 	g := &loop.GoalLoop{
 		Round:     rd,

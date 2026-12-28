@@ -244,7 +244,7 @@ func TestExternalTaskAndRunRecords(t *testing.T) {
 	if !contains2(task.Protected, project.ConfigPath) || !contains2(task.Protected, project.FeaturePath(testSlug)) {
 		t.Fatalf("protected %v", task.Protected)
 	}
-	if !strings.Contains(task.Brief.Stable, "# Intent: Preserve the fixture") || !strings.HasPrefix(task.Brief.Dynamic, "# Files\n\n") ||
+	if !strings.Contains(task.Brief.Stable, "# Intent: Preserve the fixture") || task.Brief.Dynamic != "" ||
 		!strings.Contains(task.Brief.Stable, "# Protected paths") {
 		t.Fatalf("brief %q / %q", task.Brief.Stable, task.Brief.Dynamic)
 	}

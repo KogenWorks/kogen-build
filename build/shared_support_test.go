@@ -1,7 +1,6 @@
 package build
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -53,59 +52,6 @@ func TestBriefStatesSharedTestSupportRule(t *testing.T) {
 		if !strings.Contains(request, want) {
 			t.Errorf("the brief lacks %q", want)
 		}
-	}
-}
-
-// reuseTestPhrases are the pinned phrases of the brief's reuse guidance, in their pinned order.
-var reuseTestPhrases = []string{
-	"Find the existing test nearest the affected behavior first",
-	"add a test only for a distinct, uncovered contract or regression",
-	"delete the obsolete branches, helpers and tests that only served that behavior",
-	"keep still-supported paths, negative tests, consumer contracts",
-	"Do not add a compatibility branch or a second implementation just to keep a stale assertion green",
-	"run the smallest relevant check and preserve its exit status",
-	"Do not repeat an unchanged full suite by default",
-}
-
-// reuseTestSpan checks that text states every pinned phrase exactly once and in order, and
-// returns the passage from the first phrase to the end of the last.
-func reuseTestSpan(t *testing.T, who, text string) string {
-	t.Helper()
-	from, at := -1, 0
-	for i, lit := range reuseTestPhrases {
-		if n := strings.Count(text, lit); n != 1 {
-			t.Fatalf("%s states %q %d times, want once", who, lit, n)
-		}
-		idx := strings.Index(text, lit)
-		if idx < at {
-			t.Fatalf("%s states %q out of order", who, lit)
-		}
-		if i == 0 {
-			from = idx
-		}
-		at = idx + len(lit)
-	}
-	return text[from:at]
-}
-
-func TestBriefAndExternalPromptStateReuseGuidance(t *testing.T) {
-	t.Parallel()
-	_, request := supportRun(t, "# P\n", nil, map[string]string{"app.txt": "x\n"})
-	var req map[string]any
-	if err := json.Unmarshal([]byte(request), &req); err != nil {
-		t.Fatal(err)
-	}
-	native := reuseTestSpan(t, "the first native builder request", plainText(req))
-
-	e := newEnv(t)
-	e.useRoles(true, false)
-	provide, fx := withClaudeProcess(t, e)
-	if a := e.build(provide); a.exit != 0 || a.err != nil {
-		t.Fatalf("external: exit %d err %v\n%s", a.exit, a.err, a.shown())
-	}
-	external := strings.Replace(reuseTestSpan(t, "the first external builder prompt", fx.Prompt(t, 1)), "Then call finish so Kogen's", "Kogen's", 1)
-	if external != native {
-		t.Fatalf("the external guidance differs from the native guidance:\nexternal: %q\nnative: %q", external, native)
 	}
 }
 

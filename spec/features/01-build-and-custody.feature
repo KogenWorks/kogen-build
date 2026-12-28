@@ -15,10 +15,10 @@ Feature: Build lifecycle and custody
     Then Build exits 0 without advancing HEAD
 
   @BLD-3
-  Scenario: Request Intents build without acceptance.feature and receive a short brief while ordinary Intents include README, testing rules, and file index
+  Scenario: Every Build gets the short brief, with the acceptance feature only for an Intent that has one
     Given a fresh kogen-build repository with a request Intent without acceptance.feature and an ordinary Intent repository
     When both Builds run their opening builder request
-    Then the request Intent Build lands without acceptance.feature and its opening brief omits README, testing rules, and file index, while the ordinary Intent brief includes all three
+    Then the request Intent Build lands without acceptance.feature, neither opening brief includes README, testing rules, or a file index, and only the ordinary Intent brief includes its acceptance feature
 
   @BLD-4
   Scenario: Baseline protection auto-restores once then stops, and historical files refuse edits while allowing declared retirement deletion

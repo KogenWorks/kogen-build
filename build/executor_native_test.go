@@ -94,10 +94,11 @@ func TestNativeOpeningInputEqualsTheOpeningMessage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := []any{map[string]any{"role": "user", "content": []any{
-				map[string]any{"type": "input_text", "text": c.Stable},
-				map[string]any{"type": "input_text", "text": c.Dynamic},
-			}}}
+			content := []any{map[string]any{"type": "input_text", "text": c.Stable}}
+			if c.Dynamic != "" {
+				content = append(content, map[string]any{"type": "input_text", "text": c.Dynamic})
+			}
+			want := []any{map[string]any{"role": "user", "content": content}}
 			if got := sess.(*nativeSession).pending; jsonText(got) != jsonText(want) {
 				t.Fatalf("opening input differs\n got: %s\nwant: %s", jsonText(got), jsonText(want))
 			}
@@ -133,15 +134,13 @@ func TestNativeFirstRequestCarriesTheOpeningInput(t *testing.T) {
 	first := e.prov.requests()[0]["input"].([]any)[0].(map[string]any)
 	eq(t, "role", first["role"], any("user"))
 	blocks := first["content"].([]any)
-	if len(blocks) != 2 {
+	if len(blocks) != 1 {
 		t.Fatalf("%d blocks", len(blocks))
 	}
-	stable, dynamic := blocks[0].(map[string]any)["text"].(string), blocks[1].(map[string]any)["text"].(string)
+	stable := blocks[0].(map[string]any)["text"].(string)
 	contains(t, "stable", stable, "# Intent: Preserve the fixture")
 	contains(t, "stable", stable, "# Protected paths")
-	if !strings.HasPrefix(dynamic, "# Files\n\n") || !strings.Contains(dynamic, "\napp.txt\n") || strings.Contains(dynamic, "\nREADME.md\n") {
-		t.Fatalf("dynamic %q", dynamic)
-	}
+	lacks(t, "stable", stable, "# Files")
 }
 
 // ---- the native executor as the contract states it ----

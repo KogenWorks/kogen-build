@@ -160,9 +160,6 @@ func TestRequestIntentGetsTheShortBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !brief.Lean {
-		t.Errorf("brief.Lean = false, want true")
-	}
 	if brief.Dynamic != "" {
 		t.Errorf("brief.Dynamic = %q, want empty", brief.Dynamic)
 	}
@@ -207,7 +204,7 @@ func TestRequestIntentGetsTheShortBrief(t *testing.T) {
 	}
 }
 
-func TestModelIntentKeepsTheWholeBrief(t *testing.T) {
+func TestModelIntentGetsTheShortBriefWithItsFeature(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	slug := testSlug
@@ -235,33 +232,37 @@ func TestModelIntentKeepsTheWholeBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if brief.Lean {
-		t.Errorf("brief.Lean = true, want false")
-	}
 	blocks := openingBlocks(brief.Stable, brief.Dynamic)
-	if len(blocks) != 2 {
-		t.Fatalf("len(openingBlocks) = %d, want 2", len(blocks))
+	if len(blocks) != 1 {
+		t.Fatalf("len(openingBlocks) = %d, want 1", len(blocks))
 	}
 	for _, want := range []string{
-		"Source provenance:",
-		"# Acceptance feature",
-		"# Project instructions (README.md)",
-		"# Testing rules (docs/testing-rules.md)",
-		"# Protected paths\n",
+		"# Acceptance feature (" + project.FeaturePath(slug) + ")",
+		"acceptance: ",
+		"# Protected paths (never edit)",
+		changeRule,
 	} {
 		if !strings.Contains(brief.Stable, want) {
-			t.Errorf("standard brief missing %q", want)
+			t.Errorf("brief missing %q", want)
 		}
 	}
-	if !strings.Contains(brief.Dynamic, "# Files\n\n") {
-		t.Errorf("standard brief dynamic block missing # Files")
+	for _, forbidden := range []string{
+		"Source provenance:",
+		"# Project instructions (README.md)",
+		"# Testing rules",
+		"# Changing existing code and tests",
+		"# Files",
+	} {
+		if strings.Contains(brief.Stable, forbidden) {
+			t.Errorf("brief unexpectedly contains %q", forbidden)
+		}
 	}
 	g, err := b.goalLoop(loop.Round{}, project.Role{}, loop.Hooks{}, func() []any { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Intent != brief.Dynamic {
-		t.Errorf("GoalLoop.Intent for non-request intent did not stay brief.Dynamic")
+	if g.Intent != brief.Stable {
+		t.Errorf("GoalLoop.Intent did not carry the full brief")
 	}
 }
 

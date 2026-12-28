@@ -176,10 +176,9 @@ func TestBuilderRequestCarriesTheIntentAndTools(t *testing.T) {
 			text += b.(map[string]any)["text"].(string)
 		}
 	}
-	for _, part := range []string{"# Intent: Preserve the fixture", "```gherkin\nFeature: Integration fixture", "# Project instructions (README.md)\n\n# Fixture project\n",
-		"# Configured commands\n\nsetup: []\nfix (run once after each of your rounds): []\nchecks: \nacceptance: ", "# Protected paths\n\nThese files are the approved acceptance baseline.",
-		"- .kogen/intents/fixture/intent.md\n- .kogen/intents/fixture/acceptance.feature\n", "- .kogen/project.yaml", "# Files\n\n", "\napp.txt\n",
-		"Source provenance: unavailable (legacy)"} {
+	for _, part := range []string{"# Intent: Preserve the fixture", "```gherkin\nFeature: Integration fixture",
+		"# Configured commands\n\nsetup: []\nfix (run once after each of your rounds): []\nchecks: \nacceptance: ", "# Protected paths (never edit)\n\nThese files are the approved acceptance baseline.",
+		"- .kogen/intents/fixture/intent.md\n- .kogen/intents/fixture/acceptance.feature\n", "- .kogen/project.yaml"} {
 		contains(t, "opening message", text, part)
 	}
 	var names []string

@@ -9,7 +9,6 @@ import (
 
 	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-coordinator/route"
-	"github.com/KogenAI/kogen-executor/agent"
 	"github.com/KogenAI/kogen-executor/core"
 	"github.com/KogenAI/kogen-executor/executor"
 	"github.com/KogenAI/kogen-loop/provider"
@@ -58,10 +57,6 @@ func (b *Attempt) openingMessage() ([]any, error) {
 	return openingBlocks(brief.Stable, brief.Dynamic), nil
 }
 
-// brief is the task of the builder (LOOP-2), whichever executor does the work: the Intent,
-// its acceptance feature and model, the project's README and testing rules, the configured
-// commands, how to change existing code and tests, the protected paths (the stable authority)
-// and the file list (the dynamic evidence behind it).
 func (b *Attempt) brief() (executor.Brief, error) {
 	modelText := ""
 	if t, err := readFile(b.Root, project.ModelPath(b.Slug)); err == nil {
@@ -98,97 +93,66 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			"Build has already written the approved final bytes of these files: " + strings.Join(paths, ", ") +
 			". Leave them and the proposal in " + project.IntentDir(b.Slug) + "/protected-changes.json untouched. Build verifies them before independent Review.\n\n"
 	}
-	if review.IsRequestIntent(b.intent.Text) {
-		fence := markdownFence(b.intent.Text)
-		intentBody := b.intent.Text
-		if !strings.HasSuffix(intentBody, "\n") {
-			intentBody += "\n"
-		}
-		leanModel := ""
-		if modelText != "" {
-			leanModel = strings.TrimPrefix(modelText, "\n") + "\n"
-		}
-		nav := b.State.Navigation()
-		if nav != "" {
-			nav += "\n"
-		}
-		stable := "# Intent: " + b.intent.Title + "\n\n" +
-			fence + "markdown\n" + intentBody + fence + "\n\n" +
-			knowledge +
-			leanModel +
-			nav +
-			"# Configured commands\n\n" +
-			"setup: " + inspectStrings(b.Config.Setup) + "\n" +
-			"fix (run once after each of your rounds): " + inspectStrings(b.Config.Fix) + "\n" +
-			"checks: " + strings.Join(checks, "; ") + "\n\n" +
-			transition +
-			"# Protected paths (never edit)\n\n" +
-			protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
-			manifestNotice + "\n\n" +
-			"# Working rules\n\n" +
-			silencingNotice + "\n\n" +
-			commentsNotice + "\n\n" +
-			sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
-		return executor.Brief{Stable: stable, Dynamic: b.setupRepairText() + b.baselineText(), Lean: true}, nil
-	}
-	feature, err := readFile(b.Root, project.FeaturePath(b.Slug))
-	if err != nil {
-		if !b.pureRemoval() {
+	feature, acceptance, rule := "", "", ""
+	if !review.IsRequestIntent(b.intent.Text) {
+		featurePath := project.FeaturePath(b.Slug)
+		text, err := readFile(b.Root, featurePath)
+		switch {
+		case err == nil:
+			acceptanceRun := ""
+			if b.Config.Acceptance != nil {
+				acceptanceRun = b.Config.Acceptance.Run
+			}
+			feature = "# Acceptance feature (" + featurePath + ")\n\n```gherkin\n" + string(text) + "```\n\n"
+			acceptance = "acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n"
+			rule = changeRule + "\n\n"
+		case !b.pureRemoval():
 			return executor.Brief{}, err
 		}
-		feature = []byte("# none: this Intent is a pure removal without acceptance.feature; the one-time proofs of its Intent are verified in every pass\n")
-	}
-	readme := "(no README.md)"
-	if t, err := readFile(b.Root, "README.md"); err == nil {
-		readme = string(t)
-	}
-	acceptanceRun := ""
-	if b.Config.Acceptance != nil {
-		acceptanceRun = b.Config.Acceptance.Run
-	}
-	featurePath := project.FeaturePath(b.Slug)
-	acceptanceLine := "acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n\n"
-	if b.pureRemoval() {
-		acceptanceLine = "acceptance: none for this Intent (verified by ## One-time proofs)\n\n"
-	}
-	if b.Screen != nil {
-		if acceptanceLine, err = b.screenSection(); err != nil {
-			return executor.Brief{}, err
+		if b.pureRemoval() {
+			acceptance = "acceptance: none for this Intent (verified by ## One-time proofs)\n"
+		}
+		if b.Screen != nil {
+			if acceptance, err = b.screenSection(); err != nil {
+				return executor.Brief{}, err
+			}
+			acceptance = strings.TrimRight(acceptance, "\n") + "\n"
 		}
 	}
-	notice := reuseExistingTestsNotice
-	if b.ext == nil {
-		notice = strings.Replace(notice, "Then call finish so Kogen's", "Kogen's", 1)
+	fence := markdownFence(b.intent.Text)
+	intentBody := b.intent.Text
+	if !strings.HasSuffix(intentBody, "\n") {
+		intentBody += "\n"
 	}
-	stable := project.SourceMessage(b.SourceProvenance) + "\n\n" +
-		"# Intent: " + b.intent.Title + "\n\n" +
-		"```markdown\n" + b.intent.Text + "```\n\n" +
+	if modelText != "" {
+		modelText = strings.TrimPrefix(modelText, "\n") + "\n"
+	}
+	nav := b.State.Navigation()
+	if nav != "" {
+		nav += "\n"
+	}
+	stable := "# Intent: " + b.intent.Title + "\n\n" +
+		fence + "markdown\n" + intentBody + fence + "\n\n" +
 		knowledge +
-		"# Acceptance feature (" + featurePath + ")\n\n" +
-		"```gherkin\n" + string(feature) + "```\n" +
-		modelText + "\n" +
-		"# Project instructions (README.md)\n\n" + readme + "\n\n" +
-		"# Testing rules (docs/testing-rules.md)\n\n" + agent.Prompt(agent.TestingRules) + "\n\n" +
-		b.State.Navigation() + "\n" +
+		feature +
+		modelText +
+		nav +
 		"# Configured commands\n\n" +
 		"setup: " + inspectStrings(b.Config.Setup) + "\n" +
 		"fix (run once after each of your rounds): " + inspectStrings(b.Config.Fix) + "\n" +
 		"checks: " + strings.Join(checks, "; ") + "\n" +
-		acceptanceLine +
-		"# Changing existing code and tests\n\n" +
-		notice + "\n\n" +
+		acceptance +
+		"\n" +
 		transition +
-		"# Protected paths\n\n" +
+		"# Protected paths (never edit)\n\n" +
 		protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
 		manifestNotice + "\n\n" +
+		"# Working rules\n\n" +
+		rule +
 		silencingNotice + "\n\n" +
 		commentsNotice + "\n\n" +
 		sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
-	files, err := b.repo.OK("ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	if err != nil {
-		return executor.Brief{}, err
-	}
-	return executor.Brief{Stable: stable, Dynamic: b.setupRepairText() + b.baselineText() + fileIndex(files, b.intent.Text)}, nil
+	return executor.Brief{Stable: stable, Dynamic: b.setupRepairText() + b.baselineText()}, nil
 }
 
 // drive is the builder's conversation (LOOP-1..7), whichever executor runs it: a round (the

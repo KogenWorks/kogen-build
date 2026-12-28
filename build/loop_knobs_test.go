@@ -88,7 +88,7 @@ func knobMarks(body map[string]any) (total int, first bool) {
 	}
 	head, _ := messages[0].(map[string]any)
 	blocks, _ := head["content"].([]any)
-	if len(blocks) > 0 {
+	if len(blocks) > 1 {
 		block, _ := blocks[0].(map[string]any)
 		first = block["cache_control"] != nil
 	}

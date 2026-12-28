@@ -18,7 +18,7 @@ When an approved Intent passes verification and independent review approves the 
 
 ## Request Intents receive a short brief without requiring acceptance.feature (`@BLD-3`)
 
-An approved request Intent (`Model: not applicable — the request is the whole contract` before the first `## ` heading and a `## Request` section) builds without `acceptance.feature` and sends the builder a short brief that omits `README.md`, `docs/testing-rules.md`, and the file index (`# Files`). An ordinary Intent's brief includes all three.
+An approved request Intent (`Model: not applicable — the request is the whole contract` before the first `## ` heading and a `## Request` section) builds without `acceptance.feature`. Every Build sends the builder a short brief that omits `README.md`, `docs/testing-rules.md`, and a file index; an Intent with `acceptance.feature` also gets that feature and its run command.
 
 ## Protected baseline and historical-file custody (`@BLD-4`)
 

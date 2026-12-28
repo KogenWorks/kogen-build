@@ -371,7 +371,7 @@ func TestContextExternalFirstPrompt(t *testing.T) {
 			if strings.Index(prompt, "# Protected paths") > strings.Index(prompt, want) {
 				t.Fatal("the diagnostic precedes the authority")
 			}
-			contains(t, "prompt", prompt, want+"\n\n# Files\n\n")
+			contains(t, "prompt", prompt, want)
 			if n := roundCalls(t, fx); n != "1" {
 				t.Fatalf("calls %q: the diagnostic must not depend on a later round", n)
 			}

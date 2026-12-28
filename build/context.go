@@ -214,21 +214,6 @@ func (b *Attempt) prepareContext(owner string, role project.Role, instructions s
 		b.WorkingContext = map[string]*OwnerContext{}
 	}
 	state := b.WorkingContext[owner]
-	if owner == "build" && state == nil {
-		m, err := measure(b.bodyOf(role, instructions, input, tools, owner), role)
-		if err != nil {
-			return nil, err
-		}
-		if !m.Fits {
-			input, err = b.fitInventory(input, func(candidate []any) (bool, error) {
-				m, err := measure(b.bodyOf(role, instructions, candidate, tools, owner), role)
-				return m.Fits, err
-			})
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
 	if state == nil {
 		var mandatory []any
 		for _, it := range input {
@@ -393,22 +378,6 @@ func (b *Attempt) prepareContext(owner string, role project.Role, instructions s
 	var next agent.Measurement
 	if window, next, err = construct(input, input, nil); err != nil {
 		return nil, err
-	}
-	if owner == "build" && !early && !next.Fits {
-		original := state.Mandatory
-		fitted, fitErr := b.fitInventory(original, func(candidate []any) (bool, error) {
-			state.Mandatory = candidate
-			_, m, err := construct(input, input, nil)
-			return m.Fits, err
-		})
-		state.Mandatory = original
-		if fitErr != nil {
-			return nil, fitErr
-		}
-		state.Mandatory = fitted
-		if window, next, err = construct(input, input, nil); err != nil {
-			return nil, err
-		}
 	}
 	mand, err := measure(b.bodyOf(role, instructions, window.mandatory, tools, owner), role)
 	if err != nil {

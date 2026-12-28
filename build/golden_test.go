@@ -100,11 +100,10 @@ func TestOpeningMessageEqualsTheElixirReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(blocks) != 2 {
-				t.Fatalf("%d blocks", len(blocks))
+			stable, dynamic := blocks[0].(map[string]any)["text"].(string), ""
+			if len(blocks) == 2 {
+				dynamic = blocks[1].(map[string]any)["text"].(string)
 			}
-			stable := blocks[0].(map[string]any)["text"].(string)
-			dynamic := blocks[1].(map[string]any)["text"].(string)
 			if *update {
 				actual[i] = &blocksOf{stable, dynamic}
 				return
