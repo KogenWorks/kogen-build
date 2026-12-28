@@ -29,6 +29,9 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 			return b.goalList(*last)
 		}
 	}
+	if err := b.repairedSetup(ctx); err != nil {
+		return nil, err
+	}
 	if err := verify.Fix(ctx, b.s, b.verifyInput(b.Pass)); err != nil {
 		return nil, err
 	}

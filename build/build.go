@@ -465,18 +465,21 @@ func (b *Attempt) begin(ctx context.Context) error {
 	if err := b.BaselineIntact(); err != nil {
 		return err
 	}
-	ready := b.readiness()
-	if err := ready.Setup(ctx, b.s, b.Root, false); err != nil {
+	if err := b.setupAtStart(ctx); err != nil {
 		return err
 	}
-	if err := verify.RequireTools(b.s, b.deps.Tools, b.Root, b.Config, true); err != nil {
-		return err
+	if b.SetupRepair == "" {
+		if err := verify.RequireTools(b.s, b.deps.Tools, b.Root, b.Config, true); err != nil {
+			return err
+		}
 	}
 	if err := b.BaselineIntact(); err != nil {
 		return err
 	}
-	if err := b.recordBaseline(ctx); err != nil {
-		return err
+	if b.SetupRepair == "" {
+		if err := b.recordBaseline(ctx); err != nil {
+			return err
+		}
 	}
 	if err := b.applyProtectedReplacements(); err != nil {
 		return err

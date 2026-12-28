@@ -129,7 +129,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			silencingNotice + "\n\n" +
 			commentsNotice + "\n\n" +
 			sharedSupportNotice + "\n\n" + b.historyNotice() + "\n\n"
-		return executor.Brief{Stable: stable, Dynamic: b.baselineText(), Lean: true}, nil
+		return executor.Brief{Stable: stable, Dynamic: b.setupRepairText() + b.baselineText(), Lean: true}, nil
 	}
 	feature, err := readFile(b.Root, project.FeaturePath(b.Slug))
 	if err != nil {
@@ -188,7 +188,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 	if err != nil {
 		return executor.Brief{}, err
 	}
-	return executor.Brief{Stable: stable, Dynamic: b.baselineText() + fileIndex(files, b.intent.Text)}, nil
+	return executor.Brief{Stable: stable, Dynamic: b.setupRepairText() + b.baselineText() + fileIndex(files, b.intent.Text)}, nil
 }
 
 // drive is the builder's conversation (LOOP-1..7), whichever executor runs it: a round (the
@@ -458,6 +458,9 @@ func (b *Attempt) roundEnd(ctx context.Context) (feedback string, landed bool, e
 		if err := in.Intact(); err != nil {
 			return "", false, err
 		}
+	}
+	if err := b.repairedSetup(ctx); err != nil {
+		return "", false, err
 	}
 	if b.ext != nil {
 		if err := verify.Fix(ctx, b.s, in); err != nil {
