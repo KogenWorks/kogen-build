@@ -20,6 +20,7 @@ type Outcome struct {
 	Tree             string
 	Checks           []verify.CommandResult
 	PreFailingChecks []PreFailingCheck
+	UnreliableChecks []UnreliableCheck
 	Error            *sys.Error
 }
 
