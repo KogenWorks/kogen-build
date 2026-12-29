@@ -456,6 +456,7 @@ func TestVerifyModelAndMaintainedModels(t *testing.T) {
 	in := p.input(1)
 	in.Tools = tools
 	in.MaintainedModels = []project.ModelSpec{spec("specs/ok.qnt", "keep")}
+	s.Env = append(s.Env, "HOME="+t.TempDir())
 	pass, err := verify.Verify(context.Background(), s, in)
 	if err != nil {
 		t.Fatal(err)

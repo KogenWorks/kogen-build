@@ -2,15 +2,7 @@ package build
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"hash"
-	"io"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-coordinator/project"
@@ -33,129 +25,22 @@ type checkResult struct {
 	Output      string `json:"output"`
 }
 
-func hexSum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }
-
-// checkKey is the key of a check: the SHA-256 of its name, command text, tree and environment.
 func checkKey(name, command, tree, environment string) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%q\n%q\n%q\n%q\n", name, command, tree, environment)
-	return hexSum(h)
+	return verify.CheckKey(name, command, tree, environment)
 }
 
-// toolEnv is the Kogen tool variables a check's command gets: the non-empty ones.
-func toolEnv(t verify.Tools) map[string]string {
-	env := map[string]string{}
-	for k, v := range map[string]string{"KOGEN_NODE": t.Node, "KOGEN_QUINT": t.Quint, "KOGEN_CUCUMBER": t.Cucumber} {
-		if v != "" {
-			env[k] = v
-		}
-	}
-	return env
-}
+func toolEnv(t verify.Tools) map[string]string { return t.Env() }
 
-// commandEnv is the environment a check's command gets, by name: the session's variables (a
-// later duplicate wins) plus the tool variables.
 func (b *Attempt) commandEnv() map[string]string {
-	env := map[string]string{}
-	for _, kv := range b.s.Env {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			env[k] = v
-		}
-	}
-	for k, v := range toolEnv(b.deps.Tools) {
-		env[k] = v
-	}
-	return env
+	return verify.CommandEnv(b.s, b.deps.Tools)
 }
 
-// perAttemptVariable reports whether the loop or the launching session sets name differently
-// between attempts and sessions (the set Verification's reuse key leaves out too), so it says
-// nothing about what a check does. Matching is case-sensitive.
-func perAttemptVariable(name string) bool {
-	for _, prefix := range []string{"KL_", "CODEX_", "GROK_", "SSH_"} {
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
-	}
-	switch name {
-	case "KOGEN_ATTEMPT_ID", "KOGEN_GENERATION", "KOGEN_WORKER_STUDIO_TOKEN", "KOGEN_STEP_RUN", "KOGEN_ACCEPTANCE_RUN",
-		"KOGEN_CHECK_REPORT", "KOGEN_ACCEPTANCE_REPORT", "PWD", "OLDPWD", "SHLVL", "_", "TERM_SESSION_ID":
-		return true
-	}
-	return false
-}
-
-// toolchainIdentity is parts (a) and (b) of the environment: the variables of the command's
-// environment without the per-attempt ones, sorted by name, and the toolchain on its PATH: for
-// each directory in order, each entry sorted by name with its mode, size and modification time after following symbolic
-// links. An unreadable directory or entry is recorded as unreadable.
 func toolchainIdentity(env map[string]string) string {
-	h := sha256.New()
-	names := make([]string, 0, len(env))
-	for k := range env {
-		names = append(names, k)
-	}
-	slices.Sort(names)
-	for _, k := range names {
-		if perAttemptVariable(k) {
-			continue
-		}
-		fmt.Fprintf(h, "env %q=%q\n", k, env[k])
-	}
-	for _, dir := range filepath.SplitList(env["PATH"]) {
-		fmt.Fprintf(h, "dir %q\n", dir)
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			fmt.Fprintf(h, "unreadable\n")
-			continue
-		}
-		for _, e := range entries {
-			st, err := os.Stat(filepath.Join(dir, e.Name()))
-			if err != nil {
-				fmt.Fprintf(h, "%q unreadable\n", e.Name())
-				continue
-			}
-			fmt.Fprintf(h, "%q %d %d %d\n", e.Name(), uint32(st.Mode()), st.Size(), st.ModTime().UnixNano())
-		}
-	}
-	return hexSum(h)
+	return verify.ToolchainIdentity(env)
 }
 
-// commandFiles is part (c) of a check's environment: each whitespace-separated word of the
-// command that, without surrounding quotes, is the absolute path of a readable regular file,
-// with the SHA-256 of the file's content.
-func commandFiles(command string) string {
-	h := sha256.New()
-	for _, word := range strings.Fields(command) {
-		path := strings.Trim(word, `'"`)
-		if !filepath.IsAbs(path) {
-			continue
-		}
-		st, err := os.Stat(path)
-		if err != nil || !st.Mode().IsRegular() {
-			continue
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			continue
-		}
-		file := sha256.New()
-		_, err = io.Copy(file, f)
-		f.Close()
-		if err != nil {
-			continue
-		}
-		fmt.Fprintf(h, "file %q %s\n", path, hexSum(file))
-	}
-	return hexSum(h)
-}
-
-// checkEnvironment is a check's environment identity: the SHA-256 over the toolchain identity
-// of its command's environment and the files its command names.
 func checkEnvironment(toolchain string, c project.Check) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "toolchain %s\nfiles %s\n", toolchain, commandFiles(c.Run))
-	return hexSum(h)
+	return verify.CheckEnvironment(toolchain, c)
 }
 
 // checkPoint is the tree and the environment of every configured check at one moment.

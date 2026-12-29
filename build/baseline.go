@@ -128,7 +128,7 @@ func (b *Attempt) recordBaseline(ctx context.Context) error {
 			timings = append(timings, map[string]any{"name": c.Name, "started_at": when, "ended_at": when, "wall_ms": 0})
 			continue
 		}
-		if pointKnown && shadow != nil {
+		if pointKnown && shadow != nil && b.s.Getenv("KOGEN_BASELINE_REUSE") != "off" {
 			r, ok := b.hostLedgerFind(c, before.tree, before.envs[i], b.hostKeys.key(c.Run))
 			if !ok {
 				r, ok = findBase(c, before.envs[i])
