@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -419,7 +418,7 @@ func newBuildFixture(t *testing.T, mutate ...func(*project.Config)) *buildFixtur
 	writeFile(t, filepath.Join(f.root, project.IntentMDPath(specSlug)), intentText, 0o644)
 	writeFile(t, filepath.Join(f.root, featureRel), specFeature, 0o644)
 	writeFile(t, filepath.Join(f.root, specSteps), "// steps\n", 0o644)
-	f.approve(specSlug, "")
+	f.approve(specSlug)
 	f.seedCreds()
 	return f
 }
@@ -438,7 +437,7 @@ func (f *buildFixture) git(args ...string) string {
 
 func (f *buildFixture) head() string { return f.git("rev-parse", "HEAD") }
 
-func (f *buildFixture) approve(slug, protDiffSHA string) {
+func (f *buildFixture) approve(slug string, allowed ...project.ProtectedEdit) {
 	f.t.Helper()
 	cfg, err := project.LoadConfig(f.root)
 	if err != nil {
@@ -449,12 +448,12 @@ func (f *buildFixture) approve(slug, protDiffSHA string) {
 		f.t.Fatal(err)
 	}
 	err = project.WriteApproval(f.root, project.Approval{
-		Slug:                slug,
-		SHA256:              project.Hash(f.root, baseline),
-		Base:                f.head(),
-		Approver:            "Spec User <spec@example.invalid>",
-		ApprovedAt:          "2026-12-26T00:00:00Z",
-		ProtectedDiffSHA256: protDiffSHA,
+		Slug:             slug,
+		SHA256:           project.Hash(f.root, baseline),
+		Base:             f.head(),
+		Approver:         "Spec User <spec@example.invalid>",
+		ApprovedAt:       "2026-12-26T00:00:00Z",
+		AllowedProtected: allowed,
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -861,7 +860,7 @@ func makeBindings() []stepBinding {
 				runCase("missing_acceptance", func(fx *buildFixture) {
 					_ = os.Remove(filepath.Join(fx.root, project.FeaturePath(specSlug)))
 					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# No feature\n\nSlug: fixture\nModel: not applicable — x\n\nAcceptance:\n", 0o644)
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 				})
 				runCase("no_identity", func(fx *buildFixture) {
 					fx.git("config", "--unset", "user.name")
@@ -936,7 +935,7 @@ func makeBindings() []stepBinding {
 				fx2 := newBuildFixture(t)
 				fx2.git("add", "-A")
 				fx2.git("commit", "-qm", "commit intent files")
-				fx2.approve(specSlug, "")
+				fx2.approve(specSlug)
 				head0 := fx2.head()
 				fx2.prov.then(fx2.prov.says("Already present."))
 				exit, outcome, out, err := fx2.runBuild(specSlug)
@@ -961,7 +960,7 @@ func makeBindings() []stepBinding {
 				_ = os.Remove(filepath.Join(w.fx.root, specSteps))
 				reqIntent := "# Short request\n\nSlug: " + specSlug + "\nModel: not applicable — the request is the whole contract\n\n## Request\nUpdate app.txt.\n"
 				writeFile(t, filepath.Join(w.fx.root, project.IntentMDPath(specSlug)), reqIntent, 0o644)
-				w.fx.approve(specSlug, "")
+				w.fx.approve(specSlug)
 
 				w.fx2 = newBuildFixture(t)
 				w.checks = map[string]any{}
@@ -1010,7 +1009,7 @@ func makeBindings() []stepBinding {
 					_ = os.Remove(filepath.Join(fx.root, project.FeaturePath(specSlug)))
 					_ = os.Remove(filepath.Join(fx.root, specSteps))
 					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), text, 0o644)
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 					_, outcome, _, _ := fx.runBuild(specSlug)
 					if outcome.Error == nil || outcome.Error.Reason != "missing_acceptance" || len(fx.runIDs()) != 0 {
 						t.Fatalf("%s was treated as a request Intent: %+v", name, outcome.Error)
@@ -1053,7 +1052,7 @@ func makeBindings() []stepBinding {
 					_ = os.Remove(filepath.Join(fx.root, project.FeaturePath(specSlug)))
 					_ = os.Remove(filepath.Join(fx.root, specSteps))
 					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# Proven change\n\nSlug: "+specSlug+"\nModel: not applicable — the request is the whole contract\n\n## Request\n\n```kogen-commit\nlab/change "+tree+"\n```\n", 0o644)
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 					w.checks[name] = fx
 				}
 			},
@@ -1132,7 +1131,7 @@ func makeBindings() []stepBinding {
 						cur, _ := os.ReadFile(filepath.Join(fx.root, project.IntentMDPath(specSlug)))
 						writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), string(cur)+"\nThis change retires "+histFile+".\n", 0o644)
 					}
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 					return fx
 				}
 				fxEdit := setupHist(false)
@@ -1179,7 +1178,7 @@ func makeBindings() []stepBinding {
 					fx.git("commit", "-qm", "add old intent")
 					cur, _ := os.ReadFile(filepath.Join(fx.root, project.IntentMDPath(specSlug)))
 					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), string(cur)+"\n"+text+"\n", 0o644)
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 					head0 := fx.head()
 					fx.prov.then(fx.prov.calls("shell", map[string]any{"command": "rm " + histFile}))
 					_, outcome, _, _ := fx.runBuild(specSlug)
@@ -1194,69 +1193,64 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
-			re: regexp.MustCompile(`^a fresh kogen-build repository whose approval binds protected-changes\.json adding a new check to \.kogen/project\.yaml$`),
+			re: regexp.MustCompile(`^a fresh kogen-build repository whose Intent allows adding a check to \.kogen/project\.yaml$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				w.checks = map[string]any{}
 			},
 		},
 		{
-			re: regexp.MustCompile(`^Build runs with an untampered candidate versus a candidate that tampers with \.kogen/project\.yaml$`),
+			re: regexp.MustCompile(`^Build runs with an edited \.kogen/project\.yaml versus a candidate that replaces it with a symlink$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
-				setupProt := func() (*buildFixture, string, string) {
+				setupAllowed := func() (*buildFixture, string, string) {
 					fx := newBuildFixture(t)
 					marker := filepath.Join(fx.aux, "new-check-ran")
-					beforeBytes, err := os.ReadFile(filepath.Join(fx.root, ".kogen/project.yaml"))
-					if err != nil {
-						t.Fatal(err)
-					}
 					cfg, err := project.LoadConfig(fx.root)
 					if err != nil {
 						t.Fatal(err)
 					}
 					cfg.Checks = append(cfg.Checks, project.Check{Name: "added-check", Run: "touch '" + marker + "'"})
-					afterBytes := []byte(project.RenderConfig(cfg) + "\n\n")
-					sidecar, _ := json.Marshal([]map[string]string{{
-						"path":   ".kogen/project.yaml",
-						"before": base64.StdEncoding.EncodeToString(beforeBytes),
-						"after":  base64.StdEncoding.EncodeToString(afterBytes),
-					}})
-					writeFile(t, filepath.Join(fx.root, project.IntentDir(specSlug), "protected-changes.json"), string(sidecar), 0o644)
-					fx.approve(specSlug, shaHex(sidecar))
-					return fx, marker, string(afterBytes)
+					edited := project.RenderConfig(cfg)
+					intentPath := filepath.Join(fx.root, project.IntentMDPath(specSlug))
+					text, err := os.ReadFile(intentPath)
+					if err != nil {
+						t.Fatal(err)
+					}
+					allowed := project.ProtectedEdit{Path: project.ConfigPath, Reason: "add a check"}
+					declaration := "This change edits protected file " + allowed.Path + ": " + allowed.Reason + ".\n\n## Tests"
+					writeFile(t, intentPath, strings.Replace(string(text), "## Tests", declaration, 1), 0o644)
+					fx.approve(specSlug, allowed)
+					return fx, marker, edited
 				}
-				fxOK, marker, wantYAML := setupProt()
-				var beforeBuilder bool
-				firstWrite := fxOK.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "ok\n"})
-				fxOK.prov.then(func(rw http.ResponseWriter, req *http.Request) {
-					cur, _ := os.ReadFile(filepath.Join(fxOK.root, ".kogen/project.yaml"))
-					beforeBuilder = string(cur) == wantYAML
-					firstWrite(rw, req)
-				})
+				fxOK, marker, wantYAML := setupAllowed()
+				fxOK.prov.then(fxOK.prov.calls(
+					"write_file", map[string]any{"path": project.ConfigPath, "content": wantYAML},
+					"write_file", map[string]any{"path": "app.txt", "content": "ok\n"},
+				))
 				e1, o1, _, _ := fxOK.runBuild(specSlug)
 				_, markerErr := os.Stat(marker)
 				show := exec.Command("git", "cat-file", "blob", "HEAD:.kogen/project.yaml")
 				show.Dir, show.Env = fxOK.root, fxOK.gitEnv
 				landedYAML, _ := show.Output()
-				w.checks["prot_ok"] = []any{e1, o1.Error, markerErr == nil, string(landedYAML) == wantYAML, beforeBuilder}
+				w.checks["allowed_ok"] = []any{e1, o1.Error, markerErr == nil, string(landedYAML) == wantYAML}
 
-				fxBad, _, _ := setupProt()
+				fxBad, _, _ := setupAllowed()
 				head0 := fxBad.head()
-				fxBad.prov.then(fxBad.prov.calls("shell", map[string]any{"command": "echo '# tampered' >> .kogen/project.yaml"}))
+				fxBad.prov.then(fxBad.prov.calls("shell", map[string]any{"command": "cp .kogen/project.yaml copy.yaml; rm .kogen/project.yaml; ln -s ../copy.yaml .kogen/project.yaml"}))
 				e2, o2, _, _ := fxBad.runBuild(specSlug)
-				w.checks["prot_bad"] = []any{e2, o2.Error, fxBad.head() == head0}
+				w.checks["allowed_bad"] = []any{e2, o2.Error, fxBad.head() == head0}
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the untampered Build runs the newly added check and lands the exact replacement bytes, while tampering stops as candidate/baseline_changed without committing$`),
+			re: regexp.MustCompile(`^the edited Build runs the newly added check and lands the edited bytes, while the symlink stops as candidate/baseline_changed without committing$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
-				ok := w.checks["prot_ok"].([]any)
-				if ok[0].(int) != 0 || ok[1].(*sys.Error) != nil || !ok[2].(bool) || !ok[3].(bool) || !ok[4].(bool) {
-					t.Fatalf("prot_ok failed: exit=%d err=%+v ranNewCheck=%v exactBytes=%v beforeBuilder=%v", ok[0], ok[1], ok[2], ok[3], ok[4])
+				ok := w.checks["allowed_ok"].([]any)
+				if ok[0].(int) != 0 || ok[1].(*sys.Error) != nil || !ok[2].(bool) || !ok[3].(bool) {
+					t.Fatalf("allowed edit failed: exit=%d err=%+v ranNewCheck=%v editedBytes=%v", ok[0], ok[1], ok[2], ok[3])
 				}
-				bad := w.checks["prot_bad"].([]any)
+				bad := w.checks["allowed_bad"].([]any)
 				se := bad[1].(*sys.Error)
 				if bad[0].(int) == 0 || se == nil || se.Class != "candidate" || se.Reason != "baseline_changed" || !bad[2].(bool) {
-					t.Fatalf("prot_bad expected candidate/baseline_changed without commit: exit=%d err=%+v sameHead=%v", bad[0], se, bad[2])
+					t.Fatalf("symlink expected candidate/baseline_changed without commit: exit=%d err=%+v sameHead=%v", bad[0], se, bad[2])
 				}
 			},
 		},
@@ -1273,7 +1267,7 @@ func makeBindings() []stepBinding {
 				writeFile(t, filepath.Join(fxBad.root, "code.go"), "package p\nfunc f() {}\n", 0o644)
 				fxBad.git("add", "code.go")
 				fxBad.git("commit", "-qm", "add code.go")
-				fxBad.approve(specSlug, "")
+				fxBad.approve(specSlug)
 				fxBad.prov.then(
 					fxBad.prov.calls("write_file", map[string]any{"path": "code.go", "content": "package p\nfunc f() {} //nolint:errcheck\n"}),
 					fxBad.prov.calls("write_file", map[string]any{"path": "code.go", "content": "package p\nfunc f() {}\n"}),
@@ -1291,7 +1285,7 @@ func makeBindings() []stepBinding {
 				fxOK.git("commit", "-qm", "add code.go")
 				cur, _ := os.ReadFile(filepath.Join(fxOK.root, project.IntentMDPath(specSlug)))
 				writeFile(t, filepath.Join(fxOK.root, project.IntentMDPath(specSlug)), string(cur)+"\nThis change silences errcheck in code.go: intentional test fixture.\n", 0o644)
-				fxOK.approve(specSlug, "")
+				fxOK.approve(specSlug)
 				fxOK.prov.then(fxOK.prov.calls("write_file", map[string]any{"path": "code.go", "content": "package p\nfunc f() {} //nolint:errcheck\n"}))
 				e2, o2, _, err2 := fxOK.runBuild(specSlug)
 				w.checks["sil_permitted"] = []any{e2, o2.Error, len(fxOK.prov.rawRequests()), err2}
@@ -1316,7 +1310,7 @@ func makeBindings() []stepBinding {
 					fx.git("commit", "-qm", "add code.go")
 					cur, _ := os.ReadFile(filepath.Join(fx.root, project.IntentMDPath(specSlug)))
 					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), string(cur)+"\n"+text+"\n", 0o644)
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 					fx.prov.then(
 						fx.prov.calls("write_file", map[string]any{"path": "code.go", "content": "package p\nfunc f() {} //nolint:errcheck\n"}),
 						fx.prov.calls("write_file", map[string]any{"path": "code.go", "content": "package p\nfunc f() {}\n"}),
@@ -1362,7 +1356,7 @@ func makeBindings() []stepBinding {
 				})
 				cur, _ := os.ReadFile(filepath.Join(fx.root, project.IntentMDPath(specSlug)))
 				writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), strings.Replace(string(cur), "## Tests", "## Request\nMake scoped-lint pass.\n\n## Tests", 1), 0o644)
-				fx.approve(specSlug, "")
+				fx.approve(specSlug)
 				fx.prov.then(
 					fx.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "fixed\n"}),
 					fx.prov.calls("write_file", map[string]any{"path": "repaired", "content": "yes\n"}),
@@ -1399,7 +1393,7 @@ func makeBindings() []stepBinding {
 					writeFile(t, filepath.Join(fx.root, "unmapped.txt"), "u\n", 0o644)
 					fx.git("add", ".kogen/project.yaml", ".kogen/check-applicability.json", "a/one.txt", "b/two.txt", "unmapped.txt")
 					fx.git("commit", "-qm", "applicability")
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 					return fx, logA, logB, logReq
 				}
 				lines := func(p string) int {
@@ -1461,7 +1455,7 @@ func makeBindings() []stepBinding {
 				writeFile(t, filepath.Join(w.fx.root, ".kogen/project.yaml"), project.RenderConfig(cfg), 0o644)
 				w.fx.git("add", ".kogen/project.yaml")
 				w.fx.git("commit", "-qm", "add counter check")
-				w.fx.approve(specSlug, "")
+				w.fx.approve(specSlug)
 				w.fx.prov.then(w.fx.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 				for range 12 {
 					w.fx.prov.then(w.fx.prov.says("Pass remains red; no edits made."))
@@ -1568,7 +1562,7 @@ func makeBindings() []stepBinding {
 				intent := "# Screen\n\nSlug: " + specSlug + "\nModel: not applicable — screen\n\nAcceptance:\n- " + project.FeaturePath(specSlug) + "\n\n```kogen-design-reference\n[{\"file\":\"home.png\",\"sha256\":\"abc\",\"governs\":\"layout\",\"capture\":\"home.png\"}]\n```\n"
 				writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), intent, 0o644)
 				_ = os.Remove(filepath.Join(fx.root, specSteps))
-				fx.approve(specSlug, "")
+				fx.approve(specSlug)
 				w.fx = fx
 				w.checks = map[string]any{}
 			},
@@ -1589,7 +1583,7 @@ func makeBindings() []stepBinding {
 				fxSteps.git("commit", "-qm", "screen setup with steps")
 				intentSteps := "# Screen\n\nSlug: " + specSlug + "\nModel: not applicable — screen\n\nAcceptance:\n- " + project.FeaturePath(specSlug) + "\n- " + specSteps + "\n\n```kogen-design-reference\n[{\"file\":\"home.png\",\"sha256\":\"abc\",\"governs\":\"layout\",\"capture\":\"home.png\"}]\n```\n"
 				writeFile(t, filepath.Join(fxSteps.root, project.IntentMDPath(specSlug)), intentSteps, 0o644)
-				fxSteps.approve(specSlug, "")
+				fxSteps.approve(specSlug)
 				fxSteps.prov.then(fxSteps.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "screen-ok\n"}))
 				_, _, _, _ = fxSteps.runBuild(specSlug)
 				sIDs := fxSteps.runIDs()
@@ -1624,7 +1618,7 @@ func makeBindings() []stepBinding {
 					fx.git("commit", "-qm", "screen setup")
 					intent := "# Screen\n\nSlug: " + specSlug + "\n" + variant.model + "\nAcceptance:\n- " + project.FeaturePath(specSlug) + "\n- " + specSteps + "\n\n```kogen-design-reference\n[{\"file\":\"home.png\",\"sha256\":\"abc\",\"governs\":\"layout\",\"capture\":\"home.png\"}]\n```\n"
 					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), intent, 0o644)
-					fx.approve(specSlug, "")
+					fx.approve(specSlug)
 					fx.prov.then(fx.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "plain\n"}))
 					exit, outcome, _, _ := fx.runBuild(specSlug)
 					if first := string(fx.prov.rawRequests()[0]); exit != 0 || outcome.Error != nil || strings.Contains(first, "scripts/screen home ") {
@@ -2240,7 +2234,7 @@ func makeBindings() []stepBinding {
 				_ = os.Remove(filepath.Join(fx.root, specSteps))
 				intent := "# Remove obsolete\n\nSlug: " + specSlug + "\nModel: not applicable — pure removal\n\nAcceptance:\n\n## One-time proofs\n- obsolete-gone: `test ! -e obsolete.txt`\n"
 				writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), intent, 0o644)
-				fx.approve(specSlug, "")
+				fx.approve(specSlug)
 				w.fx = fx
 				w.checks = map[string]any{"check_marker": checkMarker, "head0": fx.head()}
 			},
@@ -2806,7 +2800,7 @@ func runDesignBuild(t *testing.T, script designScript) (int, *build.Outcome, *bu
 		intent = intent[:strings.Index(intent, "\n```kogen-design-reference")]
 	}
 	writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), intent, 0o644)
-	fx.approve(specSlug, "")
+	fx.approve(specSlug)
 
 	ext := &fakeExtBuilder{t: t}
 	for _, kind := range script.rounds {

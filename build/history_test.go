@@ -1,8 +1,6 @@
 package build
 
 import (
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,137 +135,37 @@ func TestHistoryAdditionsPassTheEarlyCheck(t *testing.T) {
 	}
 }
 
-func TestExactHistoryReplacement(t *testing.T) {
+func TestAllowedHistoryEdit(t *testing.T) {
+	const p = ".kogen/intents/other/acceptance.feature"
 	for _, tc := range []struct {
-		name, before, after, command string
-		land                         bool
+		name, command, refusal string
 	}{
-		{"exact", "Feature: other\n", "Feature: edited\n", "", true},
-		{"start byte drift", "Feature: different\n", "Feature: edited\n", "", false},
-		{"changed mode", "Feature: other\n", "Feature: edited\n", "chmod +x .kogen/intents/other/acceptance.feature", false},
-		{"symlink", "Feature: other\n", "Feature: edited\n", "rm .kogen/intents/other/acceptance.feature; ln -s ../../../../app.txt .kogen/intents/other/acceptance.feature", false},
+		{"edit", "printf 'Feature: edited\\n' > " + p, ""},
+		{"symlink", "rm " + p + "; ln -s ../../../app.txt " + p, "baseline_changed"},
+		{"deletion", "rm " + p, "history_changed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := historyCandidateEnv(t)
-			p := ".kogen/intents/other/acceptance.feature"
-			cfg, err := project.LoadConfig(e.root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.Protect = []string{p}
-			e.writeConfig(cfg)
-			e.write("retired.txt", "retired\n")
-			e.run("git", "add", "retired.txt")
-			e.run("git", "commit", "-qam", "protect history")
-			proposal, err := json.Marshal([]map[string]any{{"path": p, "before": []byte("Feature: other\n"), "after": []byte("Feature: edited\n")}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.write(project.IntentDir(testSlug)+"/protected-changes.json", string(proposal))
-			e.approve()
-			a, err := project.ReadApproval(e.root, testSlug)
-			if err != nil {
-				t.Fatal(err)
-			}
-			a.ProtectedDiffSHA256 = sha(proposal)
-			if err := project.WriteApproval(e.root, *a); err != nil {
-				t.Fatal(err)
-			}
-			if tc.before != "Feature: other\n" {
-				e.write(p, tc.before)
-			}
+			e.write(".kogen/intents/other/intent.md", "# Other\n\nSlug: other\nModel: not applicable — test\nAcceptance:\n- "+p+"\n\nOther.\n")
+			e.run("git", "commit", "-qam", "valid historical Intent")
+			e.allowProtected(project.ProtectedEdit{Path: p, Reason: "update the scenario"})
 			start := e.head()
 			f := e.prov
-			if tc.command == "" {
-				f.then(f.calls("write_file", map[string]any{"path": p, "content": tc.after}), submit(f, "approve"))
-			} else {
-				f.then(f.calls("write_file", map[string]any{"path": p, "content": tc.after}, "shell", map[string]any{"command": tc.command}), submit(f, "approve"))
-			}
+			f.then(f.calls("shell", map[string]any{"command": tc.command}), submit(f, "approve"))
 			var out Outcome
 			r := e.reviewed(func(in *Input) { in.Outcome = &out })
-			if !tc.land {
-				want := 1
-				if tc.name == "start byte drift" {
-					want = 70
-				}
-				if r.exit != want || e.head() != start || len(f.reviewRequests()) != 0 {
-					t.Fatalf("drift was not refused before review: exit %d %s %v", r.exit, r.shown(), r.err)
-				}
-				if want == 70 {
-					contains(t, "refusal", r.err.Error(), "before bytes do not match the original file")
+			if tc.refusal != "" {
+				if r.exit != 1 || e.head() != start || len(f.reviewRequests()) != 0 || !strings.Contains(r.shown(), "candidate/"+tc.refusal) {
+					t.Fatalf("got %d %s want candidate/%s before review without commit", r.exit, r.shown(), tc.refusal)
 				}
 				return
 			}
 			if r.exit != 0 || e.head() == start || len(f.reviewRequests()) == 0 || len(out.Checks) == 0 {
-				t.Fatalf("replacement did not land after verification and review: exit %d %s", r.exit, r.shown())
+				t.Fatalf("got %d %s want verified reviewed commit", r.exit, r.shown())
 			}
 			eq(t, "verified tree", e.gitOut("rev-parse", "HEAD^{tree}"), out.Tree)
-			eq(t, "replacement", e.run("git", "show", "HEAD:"+p), "Feature: edited\n")
+			eq(t, "allowed edit", e.run("git", "show", "HEAD:"+p), "Feature: edited\n")
 			eq(t, "retained steps", e.run("git", "show", "HEAD:features/steps/other__steps.js"), "// other steps\n")
 		})
 	}
 }
-
-func TestApprovedReplacementIsInPlaceBeforeTheBuilder(t *testing.T) {
-	for _, tc := range []struct {
-		name, command string
-		land          bool
-		wantExtra     string
-	}{
-		{"builder leaves it alone", "cat " + replacedPath + " > " + seenPath, true, ""},
-		{"builder stages the removal of a retired file", "cat " + replacedPath + " > " + seenPath + "; git rm -q retired.txt", true, ""},
-		{"builder changes it", "cat " + replacedPath + " > " + seenPath + "; echo more >> " + replacedPath, false, ""},
-		{"builder stages bytes the candidate lacks", "cat " + replacedPath + " > " + seenPath + "; echo one > extra.txt; git add extra.txt; echo two > extra.txt", true, "two\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e, _ := historyCandidateEnv(t)
-			cfg, err := project.LoadConfig(e.root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.Protect = []string{replacedPath}
-			e.writeConfig(cfg)
-			e.write("retired.txt", "retired\n")
-			e.run("git", "add", "retired.txt")
-			e.run("git", "commit", "-qam", "protect history")
-			proposal, err := json.Marshal([]map[string]any{{"path": replacedPath, "before": []byte("Feature: other\n"), "after": []byte("Feature: edited\n")}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.write(project.IntentDir(testSlug)+"/protected-changes.json", string(proposal))
-			e.approve()
-			a, err := project.ReadApproval(e.root, testSlug)
-			if err != nil {
-				t.Fatal(err)
-			}
-			a.ProtectedDiffSHA256 = sha(proposal)
-			if err := project.WriteApproval(e.root, *a); err != nil {
-				t.Fatal(err)
-			}
-			start := e.head()
-			f := e.prov
-			f.then(f.calls("shell", map[string]any{"command": tc.command}), submit(f, "approve"))
-			r := e.reviewed()
-			eq(t, "seen by the builder", e.read(seenPath), "Feature: edited\n")
-			if !tc.land {
-				shown := r.shown() + fmt.Sprint(r.err)
-				if r.exit == 0 || e.head() != start || !strings.Contains(shown, "candidate/baseline_changed") && !strings.Contains(shown, "the staged index changed") {
-					t.Fatalf("got %d %s want a refusal without commit", r.exit, shown)
-				}
-				return
-			}
-			if r.exit != 0 || e.head() == start {
-				t.Fatalf("got %d %s want landed commit\n%s", r.exit, r.shown(), r.errs)
-			}
-			eq(t, "replacement", e.run("git", "show", "HEAD:"+replacedPath), "Feature: edited\n")
-			if tc.wantExtra != "" {
-				eq(t, "committed extra.txt", e.run("git", "show", "HEAD:extra.txt"), tc.wantExtra)
-			}
-		})
-	}
-}
-
-const (
-	replacedPath = ".kogen/intents/other/acceptance.feature"
-	seenPath     = "seen.txt"
-)

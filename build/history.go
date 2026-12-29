@@ -2,16 +2,15 @@ package build
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"io"
 	"os/exec"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-loop/sys"
 )
 
@@ -163,48 +162,17 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 		identities[p] = owner
 		if !present[p] && (owners[owner] || files[p]) {
 			retired = append(retired, p)
-		} else if exact, err := b.exactHistoricalReplacement(p, tree); err != nil {
-			return nil, nil, nil, err
-		} else if !exact {
+		} else if !present[p] || !b.allowsEdit(p) {
 			refused = append(refused, p)
 		}
 	}
 	return refused, retired, identities, nil
 }
 
-// exactHistoricalReplacement reports whether the change to historical path p is exactly
-// the current approved replacement: the canonical listed path, the approved original
-// bytes in the start tree and the approved after bytes in tree, with the original
-// regular-file mode, under the currently authenticated base, approval, original
-// baseline and SHA-256-bound proposal. Retirement alone never permits an edit, and a
-// replacement alone never permits a deletion.
-func (b *Attempt) exactHistoricalReplacement(p, tree string) (bool, error) {
-	if b.protected == nil {
-		return false, nil
-	}
-	approved, listed := b.protected.replacements[p]
-	if !listed || filepath.ToSlash(filepath.Clean(p)) != p {
-		return false, nil
-	}
-	if err := b.protectedIntact(true); err != nil {
-		return false, err
-	}
-	before, err := b.historyBlob(b.Start, p)
-	if err != nil {
-		return false, err
-	}
-	after, err := b.historyBlob(tree, p)
-	if err != nil {
-		return false, err
-	}
-	return before != nil && after != nil && before.mode == after.mode &&
-		bytes.Equal(before.bytes, b.protected.originals[p]) && bytes.Equal(after.bytes, approved), nil
-}
-
 // historyBlob is the regular-file entry tree holds at p: nil when the path is absent,
 // a directory, a symbolic link or any other non-regular entry.
-func (b *Attempt) historyBlob(tree, p string) (*rawSide, error) {
-	out, err := b.repo.OK("ls-tree", "-z", tree, "--", ":(literal)"+p)
+func historyBlob(repo *git.Repo, tree, p string) (*rawSide, error) {
+	out, err := repo.OK("ls-tree", "-z", tree, "--", ":(literal)"+p)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +184,7 @@ func (b *Attempt) historyBlob(tree, p string) (*rawSide, error) {
 	if len(f) != 3 || f[1] != "blob" || (f[0] != "100644" && f[0] != "100755") {
 		return nil, nil
 	}
-	data, err := b.repo.OK("cat-file", "blob", f[2])
+	data, err := repo.OK("cat-file", "blob", f[2])
 	if err != nil {
 		return nil, err
 	}

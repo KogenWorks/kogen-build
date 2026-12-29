@@ -79,7 +79,7 @@ func (b *Attempt) reviewInput(pass verify.Pass) review.Input {
 	in.Evidence.BaselineFailing = len(b.baselineFailures()) > 0
 	in.Tools = review.Tools{
 		Native: func(enabled []string) *tools.Tools {
-			return &tools.Tools{Root: b.Root, Session: b.s, Repo: agent.Git(b.repo), Enabled: enabled, Protected: b.Baseline, Excluded: b.Excluded, ShellAfter: b.deps.shellAfter}
+			return &tools.Tools{Root: b.Root, Session: b.s, Repo: agent.Git(b.repo), Enabled: enabled, Protected: b.builderProtected(), Excluded: b.Excluded, ShellAfter: b.deps.shellAfter}
 		},
 		Record: func(call tools.Call, result tools.Output) map[string]any {
 			return b.toolRecordFields(call, result, b.reviewPartID)
@@ -114,7 +114,7 @@ func (b *Attempt) reviewSubject(pass verify.Pass) review.Input {
 		commands.Acceptance = cfg.Acceptance.Run
 	}
 	return review.Input{
-		Candidate: review.Candidate{Root: b.Root, Repo: b.repo, Start: b.Start, Tree: pass.Tree, Protected: b.Baseline, Excluded: b.Excluded, Builder: builder},
+		Candidate: review.Candidate{Root: b.Root, Repo: b.repo, Start: b.Start, Tree: pass.Tree, Protected: b.Baseline, AllowedProtected: b.AllowedProtected, Excluded: b.Excluded, Builder: builder},
 		Intent:    review.Intent{Slug: b.Slug, Text: text, Approval: approval, Source: b.SourceProvenance, Role: b.Config.Models["review"]},
 		Evidence:  review.Evidence{Pass: pass, Commands: commands},
 	}

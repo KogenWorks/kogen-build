@@ -12,13 +12,14 @@ import (
 
 const (
 	addedSilencingCheck      = "added-silencing"
+	protectedEditCheck       = "protected-edit-integrity"
 	silencingMaxPlaces       = 40
 	silencingMaxCommentRunes = 160
 	silencingClosingSentence = "Repair the code that the check reports and remove the silencing comment. Only the approved Intent can permit one, and it cannot be changed in this Build."
 )
 
 // checkAddedSilencing compares the Build's start commit with the candidate tree via
-// silencing.Compare, excluding protected baseline files (including approved replacements),
+// silencing.Compare, excluding protected baseline files the Intent does not allow to edit,
 // and honoring only permissions parsed from the frozen approved Intent text. When anything
 // unpermitted is found, it appends one failing added-silencing check to pass and marks pass red.
 func (b *Attempt) checkAddedSilencing(pass *verify.Pass) error {
@@ -49,14 +50,7 @@ func (b *Attempt) checkAddedSilencing(pass *verify.Pass) error {
 
 func (b *Attempt) silencingExcluded() []string {
 	out := slices.Clone(b.Excluded)
-	out = append(out, b.Baseline...)
-	if b.protected != nil {
-		for p := range b.protected.replacements {
-			if !slices.Contains(out, p) {
-				out = append(out, p)
-			}
-		}
-	}
+	out = append(out, b.builderProtected()...)
 	if !slices.Contains(out, project.LocalModelsPath) {
 		out = append(out, project.LocalModelsPath)
 	}
@@ -87,7 +81,7 @@ func formatSilencingResult(res silencing.Result) string {
 }
 
 func isSyntheticCheck(name string) bool {
-	return name == addedSilencingCheck || name == addedCommentsCheck
+	return name == addedSilencingCheck || name == addedCommentsCheck || name == protectedEditCheck
 }
 
 func cutRunes(s string, max int) string {

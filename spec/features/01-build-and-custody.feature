@@ -29,10 +29,10 @@ Feature: Build lifecycle and custody
     Then editing stops commit as candidate/history_changed, editing a retired file also stops as candidate/history_changed, and deleting the retired file lands
 
   @BLD-5
-  Scenario: Exact protected replacements apply approved bytes, verify with the replacement config, and reject tampering
-    Given a fresh kogen-build repository whose approval binds protected-changes.json adding a new check to .kogen/project.yaml
-    When Build runs with an untampered candidate versus a candidate that tampers with .kogen/project.yaml
-    Then the untampered Build runs the newly added check and lands the exact replacement bytes, while tampering stops as candidate/baseline_changed without committing
+  Scenario: Allowed protected edits land after verification with the edited config and refuse aliased files
+    Given a fresh kogen-build repository whose Intent allows adding a check to .kogen/project.yaml
+    When Build runs with an edited .kogen/project.yaml versus a candidate that replaces it with a symlink
+    Then the edited Build runs the newly added check and lands the edited bytes, while the symlink stops as candidate/baseline_changed without committing
 
   @BLD-6
   Scenario: Verification enforces added-silencing, out-of-scope pre-failing checks, and check-applicability policy

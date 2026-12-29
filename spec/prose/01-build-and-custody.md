@@ -26,12 +26,12 @@ An approved request Intent (`Model: not applicable — the request is the whole 
 ## Protected baseline and historical-file custody (`@BLD-4`)
 
 - On a first shell edit to an approved baseline file, Build restores the approved bytes once and warns the builder; a second edit stops the Build as `candidate/baseline_changed` without committing.
-- Editing a tracked file owned by an earlier Intent stops commit as `candidate/history_changed`.
+- Editing a tracked file owned by an earlier Intent stops commit as `candidate/history_changed` unless the Intent allows that edit.
 - A standalone affirmative retirement sentence in the approved Intent (`This change retires <path>.`) permits deleting that retired file, while editing it remains refused as `candidate/history_changed`.
 
-## Exact protected replacements (`@BLD-5`)
+## Allowed protected edits (`@BLD-5`)
 
-When an approval binds `protected-changes.json` via `protected_diff_sha256`, Build writes the exact approved replacement bytes before the builder runs, verifies the candidate against the replacement configuration (running any newly added configured check), and lands the exact replacement bytes on HEAD. Tampering with a replaced file stops the Build as `candidate/baseline_changed` without committing.
+A standalone `This change edits protected file <path>: <reason>.` line in the Intent, bound by the approval as `allowed_protected`, lets the builder and Review edit that one protected file for that reason. A declaration that cannot be allowed stops the Build as `intent/protected_edits`, and one that differs from the approval as `intent/changed_since_approval`, both before any run. The candidate's `.kogen/project.yaml` is used for verification only when it is allowed and passes the protected-edit integrity checks. A failed integrity check is the red `protected-edit-integrity` check. An allowed file that becomes a symlink or a hard link stops the Build as `candidate/baseline_changed`, and integrity is checked again on the tree to be committed. Every other protected file keeps its baseline protection, also when an allowed config edit drops its `protect` entry.
 
 ## Verification safeguards: added silencing, out-of-scope pre-failing checks, and check applicability (`@BLD-6`)
 

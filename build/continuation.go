@@ -119,7 +119,7 @@ func (b *Attempt) continuationObligations() ([]string, []string) {
 	tree, err := snapshotTreeEnv(b.repo, b.Start, b.Excluded, b.observationEnv)
 	toolchain := toolchainIdentity(b.commandEnv())
 	for _, c := range b.verificationConfig().Checks {
-		if err == nil && b.protected == nil {
+		if err == nil && len(b.AllowedProtected) == 0 {
 			if _, ok := b.ledgerFind(c, tree, checkEnvironment(toolchain, c)); ok {
 				continue
 			}

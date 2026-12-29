@@ -46,13 +46,7 @@ func (b *Attempt) repairedSetup(ctx context.Context) (*verify.Pass, error) {
 		return nil, nil
 	}
 	ready := b.readiness()
-	if b.protected != nil {
-		cfg, err := b.resultingConfig()
-		if err != nil {
-			return nil, err
-		}
-		ready.Config = cfg
-	}
+	ready.Config = b.verificationConfig()
 	err := ready.Setup(ctx, b.s, b.Root, false)
 	e, ok := setupFailed(err)
 	if !ok {

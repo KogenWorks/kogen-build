@@ -95,8 +95,7 @@ type Attempt struct {
 	// approved holds the approved bytes of every baseline file for the one restore of an
 	// attempt (BaselineRestored); it is not persisted. Whether the restore was used is
 	// State.RestoreUsed, which is.
-	approved  map[string]approvedFile
-	protected *protectedAuthority
+	approved map[string]approvedFile
 	// roundDone records the builder round in progress in the run record; the ending that
 	// closes the record runs it first (runrecord.go).
 	roundDone func()
@@ -342,6 +341,14 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if err := missingAcceptance(root, slug, intent); err != nil {
 		return err
 	}
+	allowed, err := project.ValidateProtectedEdits(root, slug, cfg, intent)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(allowed, approval.AllowedProtected) {
+		return sys.Fail("intent", "changed_since_approval",
+			slug+" declares protected edits that differ from the approved ones; review it again with kogen intent approve "+slug, 1)
+	}
 	provided, err := providedFiles(repo, slug)
 	if err != nil {
 		return err
@@ -441,7 +448,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	b := &Attempt{
 		State: State{
 			Root: root, Slug: slug, Config: cfg, IntentText: intent.Text, Start: start, Baseline: baseline,
-			BaselineDigests: digests, Excluded: core.NonNil(excluded), Run: run, GitIndex: gitIndex, StartTree: startTree,
+			BaselineDigests: digests, AllowedProtected: allowed, Excluded: core.NonNil(excluded), Run: run, GitIndex: gitIndex, StartTree: startTree,
 			Phase: "startup", T0: time.Now().UnixMilli(), Continuation: Continuation{Stage: StageStartup},
 			ApprovalBytes: encodeBase64(approvalFile), WorkingContext: map[string]*OwnerContext{},
 			SourceProvenance: source, PromptCache: map[string]provider.CacheState{},
@@ -453,9 +460,6 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	b.protectProvided(provided)
 	if err := b.openScreen(); err != nil {
 		return err
-	}
-	if err := b.captureProtectedOrigin(approval); err != nil {
-		return protectedRefusal(err)
 	}
 	b.captureApproved()
 	*out = b
@@ -491,9 +495,6 @@ func (b *Attempt) begin(ctx context.Context) error {
 		if err := b.recordBaseline(ctx); err != nil {
 			return err
 		}
-	}
-	if err := b.applyProtectedReplacements(); err != nil {
-		return err
 	}
 	if b.Proven != nil {
 		return b.landProven(ctx)
@@ -577,7 +578,7 @@ func (b *Attempt) save(c Continuation, candidate string) (string, error) {
 
 // BaselineIntact is the baseline guard (VER-8): after every shell call, fixer and pass the
 // baseline must be as approved, the same files (a new file in the Intent's folder or
-// matching `protect` joins it) with the same bytes.
+// matching `protect` joins it) with the same bytes, except the allowed protected edits.
 func (b *Attempt) BaselineIntact() error {
 	if err := b.validateStages(); err != nil {
 		return err
@@ -588,11 +589,12 @@ func (b *Attempt) BaselineIntact() error {
 	if err := project.ValidateSource(b.SourceProvenance); err != nil {
 		return err
 	}
-	if b.protected != nil {
-		if err := b.protectedIntact(b.ProtectedTransition.Result != nil); err != nil {
-			return protectedRefusal(err)
-		}
-		return nil
+	aliased, err := b.aliasedAllowedPaths()
+	if err != nil {
+		return err
+	}
+	if len(aliased) > 0 {
+		return baselineChangedError(aliased)
 	}
 	all, _, _, err := b.baselineDiff()
 	if err != nil {
@@ -620,7 +622,7 @@ func (b *Attempt) baselineDiff() (all, changed, added []string, err error) {
 		return nil, nil, nil, err
 	}
 	for _, p := range b.Baseline {
-		if b.baselineFileChanged(b.Root, p) {
+		if !b.allowsEdit(p) && b.baselineFileChanged(b.Root, p) {
 			changed = append(changed, p)
 		}
 	}
@@ -630,7 +632,7 @@ func (b *Attempt) baselineDiff() (all, changed, added []string, err error) {
 		}
 	}
 	for _, p := range now {
-		if !slices.Contains(b.Baseline, p) {
+		if !slices.Contains(b.Baseline, p) && !b.allowsEdit(p) {
 			added = append(added, p)
 		}
 	}
@@ -673,7 +675,7 @@ func (b *Attempt) captureApproved() {
 // the approved bytes are unknown it does nothing (returns ""), and BaselineIntact then
 // refuses as it always has.
 func (b *Attempt) BaselineRestored() (string, error) {
-	if b.protected != nil || b.RestoreUsed || b.approved == nil {
+	if b.RestoreUsed || b.approved == nil {
 		return "", nil
 	}
 	_, changed, added, err := b.baselineDiff()
@@ -863,16 +865,6 @@ func (b *Attempt) Request(ctx context.Context, sp RequestSpec) (*provider.Respon
 // in this Build, recorded in the run log and as b.LastPass. The fixers belong to the end of a
 // builder round, not to a pass.
 func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
-	if b.protected != nil {
-		cfg, err := b.resultingConfig()
-		if err != nil {
-			return verify.Pass{}, err
-		}
-		b.ProtectedTransition.Result = cfg
-		if err := b.BaselineIntact(); err != nil {
-			return verify.Pass{}, err
-		}
-	}
 	if err := b.promoteModel(); err != nil {
 		return verify.Pass{}, err
 	}
@@ -906,26 +898,12 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	in := b.verifyInput(b.Pass)
 	in.MaintainedModels = models
 	var pass verify.Pass
-	if b.protected != nil {
-		exactTree, err := snapshotTree(b.repo, b.Start, b.Excluded)
-		if err != nil {
-			return verify.Pass{}, err
-		}
-		if err := b.protectedTree(exactTree); err != nil {
-			return verify.Pass{}, protectedRefusal(err)
-		}
-		in.Config = b.verificationConfig()
-		if b.pureRemoval() {
-			pass, err = b.verifyPureRemoval(ctx, in)
-		} else {
-			pass, err = b.verifyProgress(ctx, in)
-		}
-		if err == nil && pass.Tree != exactTree {
-			return verify.Pass{}, protectedRefusal(fmt.Errorf("candidate changed before verification"))
-		}
-	} else if b.pureRemoval() {
+	switch {
+	case b.pureRemoval():
 		pass, err = b.verifyPureRemoval(ctx, in)
-	} else {
+	case len(b.AllowedProtected) > 0:
+		pass, err = b.verifyProgress(ctx, in)
+	default:
 		pass, err = b.verifyReusing(ctx, in)
 	}
 	if err != nil {
@@ -962,8 +940,9 @@ func (b *Attempt) verifyInput(n int) verify.Input {
 	return verify.Input{
 		Root: b.Root, Repo: b.repo, Config: b.Config, Intent: b.intent, Start: b.Start, Excluded: b.Excluded,
 		N: n, RunDir: b.Run.Dir, Tools: b.deps.Tools, Log: b.Run, Intact: b.BaselineIntact,
-		Dependencies: b.preFailingLast(),
-		Scenarioless: b.scenariolessRequest(),
+		Dependencies:     b.preFailingLast(),
+		Scenarioless:     b.scenariolessRequest(),
+		AllowedProtected: b.AllowedProtected,
 	}
 }
 

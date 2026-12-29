@@ -30,10 +30,10 @@ func affectedCommands(checks []project.Check) []string {
 
 // affectedFirst runs the affected commands of the checks after a builder round, before the whole
 // gate. It returns the red pass and the feedback for the builder when they fail (ran and red);
-// a green pass, a Build with declared stages or a protected transition, and a project whose
+// a green pass, a Build with declared stages or allowed protected edits, and a project whose
 // checks have no affected command, leave the whole gate to run as before.
 func (b *Attempt) affectedFirst(ctx context.Context) (pass verify.Pass, feedback string, red bool, err error) {
-	if b.StageProgress != nil || len(b.StagePlan) != 0 || b.protected != nil {
+	if b.StageProgress != nil || len(b.StagePlan) != 0 || len(b.AllowedProtected) > 0 {
 		return verify.Pass{}, "", false, nil
 	}
 	commands := affectedCommands(b.Config.Checks)

@@ -102,7 +102,7 @@ func missingAcceptance(root, slug string, intent *project.Intent) error {
 // verifyPureRemoval is a verification pass of a package without acceptance.feature: the
 // configured checks as a scoped pass, recorded under their own names.
 func (b *Attempt) verifyPureRemoval(ctx context.Context, in verify.Input) (verify.Pass, error) {
-	checks := in.Config.Checks
+	checks := b.verificationConfig().Checks
 	stage := &verify.Stage{ID: "removal"}
 	for _, c := range checks {
 		stage.Checks = append(stage.Checks, c.Run)

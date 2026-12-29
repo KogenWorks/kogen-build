@@ -99,14 +99,14 @@ type Continuation struct {
 // State is everything a Build keeps and a checkpoint records (the `state` of a version 4
 // checkpoint).
 type State struct {
-	Root                string               `json:"root"`
-	Slug                string               `json:"slug"`
-	Config              *project.Config      `json:"config"`
-	IntentText          string               `json:"intent_text"`
-	Start               string               `json:"start"`
-	Baseline            []string             `json:"baseline"`
-	BaselineDigests     map[string]string    `json:"baseline_digests"`
-	ProtectedTransition *protectedTransition `json:"protected_transition,omitempty"`
+	Root             string                  `json:"root"`
+	Slug             string                  `json:"slug"`
+	Config           *project.Config         `json:"config"`
+	IntentText       string                  `json:"intent_text"`
+	Start            string                  `json:"start"`
+	Baseline         []string                `json:"baseline"`
+	BaselineDigests  map[string]string       `json:"baseline_digests"`
+	AllowedProtected []project.ProtectedEdit `json:"allowed_protected,omitempty"`
 	// RestoreUsed is whether the attempt has used its one baseline restore, so a resumed
 	// attempt does not restore a protected file a second time. A record without the key
 	// resumes as not used.

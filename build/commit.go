@@ -53,18 +53,10 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		// Something changed after the reviewed pass: verify and review again.
 		return true, nil
 	}
-	if b.protected != nil {
-		if review.Verdict != "approve" || b.ProtectedTransition.Result == nil || !stateComplete(&b.State, &pass, b.model) {
-			return false, protectedRefusal(fmt.Errorf("final tree lacks complete verification or independent approval"))
-		}
-		if err := b.indexIntact(); err != nil && !(err.Error() == "the staged index changed" && b.indexStagesOnly(tree)) {
-			return false, err
-		}
-		if err := b.protectedTree(tree); err != nil {
-			return false, protectedRefusal(err)
-		}
-	}
 	if err := b.historyIntact(tree); err != nil {
+		return false, err
+	}
+	if err := b.checkLandingProtectedEdits(tree); err != nil {
 		return false, err
 	}
 	_, retired, owners, err := b.historicalChanges(tree)

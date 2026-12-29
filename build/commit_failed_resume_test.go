@@ -1,7 +1,6 @@
 package build
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -177,31 +176,16 @@ func TestAHookUndoneCommitStaysAnUncertainBoundary(t *testing.T) {
 	contains(t, "stdout", r.shown(), "uncertain commit boundary")
 }
 
-func TestMarkedCommitResumeKeepsTheVerifiedProtectedTree(t *testing.T) {
+func TestAllowedEditCommitResumeKeepsTheVerifiedProtectedTree(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(cfg *project.Config) { cfg.Protect = []string{"README.md"} })
-	before := e.read(project.ConfigPath)
 	cfg, err := project.LoadConfig(e.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Protect = nil
 	cfg.Checks = []project.Check{{Name: "result", Run: "echo resulting-check"}}
 	after := project.RenderConfig(cfg)
-	proposal, err := json.Marshal([]map[string]any{{"path": project.ConfigPath, "before": []byte(before), "after": []byte(after)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.write(project.IntentDir(testSlug)+"/protected-changes.json", string(proposal))
-	e.approve()
-	a, err := project.ReadApproval(e.root, testSlug)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.ProtectedDiffSHA256 = sha(proposal)
-	if err := project.WriteApproval(e.root, *a); err != nil {
-		t.Fatal(err)
-	}
+	e.allowProtected(project.ProtectedEdit{Path: project.ConfigPath, Reason: "add the result check"})
 	e.failingSigner()
 	f := e.prov
 	f.then(f.calls("write_file", map[string]any{"path": project.ConfigPath, "content": after}), submit(f, "approve"))
@@ -218,7 +202,7 @@ func TestMarkedCommitResumeKeepsTheVerifiedProtectedTree(t *testing.T) {
 	e.write("README.md", guard+"unrelated change\n")
 	r := e.resumeReviewed(id)
 	eq(t, "resume refuses changed guard", r.exit, 1)
-	contains(t, "refusal", r.shown(), "unexpected protected bytes at \"README.md\"")
+	contains(t, "refusal", r.shown(), "the Build changed acceptance files: README.md")
 	eq(t, "no new head", e.head(), start)
 	eq(t, "no new run", e.onlyRun(), id)
 
@@ -229,5 +213,5 @@ func TestMarkedCommitResumeKeepsTheVerifiedProtectedTree(t *testing.T) {
 	}
 	eq(t, "no additional requests", f.count(), requests)
 	eq(t, "verified tree", e.gitOut("rev-parse", "HEAD^{tree}"), outcome.Tree)
-	eq(t, "approved bytes", e.run("git", "show", "HEAD:"+project.ConfigPath), after)
+	eq(t, "allowed edit", e.run("git", "show", "HEAD:"+project.ConfigPath), after)
 }

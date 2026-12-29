@@ -254,24 +254,12 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 	if err != nil || marked == nil {
 		return refuse(id, "approval cannot be read", "")
 	}
-	if err := b.loadProtectedAuthority(marked); err != nil {
-		return refuse(id, err.Error(), "")
+	if !slices.Equal(b.AllowedProtected, marked.AllowedProtected) {
+		return refuse(id, "approved protected edits changed", "")
 	}
-	if b.protected != nil {
-		if evidence.correction {
-			return refuse(id, "a marked protected replacement requires ordinary Build custody", "")
-		}
+	if len(b.AllowedProtected) > 0 {
 		if err := b.BaselineIntact(); err != nil {
 			return refuse(id, err.Error(), "")
-		}
-		if b.ProtectedTransition.Result != nil {
-			cfg, err := b.resultingConfig()
-			if err != nil {
-				return refuse(id, err.Error(), "")
-			}
-			if !sameConfig(cfg, b.verificationConfig()) {
-				return refuse(id, "resulting verification configuration changed", "")
-			}
 		}
 	} else {
 		for _, p := range b.Baseline {
@@ -290,19 +278,15 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 		if !sameConfig(cfg, b.Config) || !slices.Equal(baseline, b.projectBaseline()) {
 			return refuse(id, "baseline/configuration changed", "")
 		}
-		b.captureApproved()
 	}
+	b.captureApproved()
 	// An external review role is served by its own executor on resume too, never natively.
 	if reviewer, err := selectReviewer(in.Deps, b.Config.Models["review"]); err != nil {
 		return err
 	} else if reviewer != nil {
 		b.deps.Reviewer = reviewer
 	}
-	intentRoot := root
-	if b.protected != nil {
-		intentRoot = b.protected.root
-	}
-	if intent, err := project.ReadIntent(intentRoot, b.Slug, nil); err != nil || intent.Text != b.IntentText {
+	if intent, err := project.ReadIntent(root, b.Slug, nil); err != nil || intent.Text != b.IntentText {
 		return refuse(id, "saved Intent differs from exact approved contract", "")
 	}
 	// The user's index must record exactly what it recorded at the checkpoint. A plain `git

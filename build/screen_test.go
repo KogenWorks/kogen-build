@@ -294,7 +294,7 @@ func TestScreenBuildRecoveryLeavesTheAddedProtectionOutOfTheComparison(t *testin
 	eq(t, "recovered app.txt", p.read("app.txt"), "baseline\n")
 }
 
-func TestScreenBuildWithAnExactProtectedReplacementLands(t *testing.T) {
+func TestScreenBuildWithAnAllowedProtectedEditLands(t *testing.T) {
 	t.Parallel()
 	const feature = ".kogen/intents/other/acceptance.feature"
 	p := newScreenProject(t, false, "")
@@ -302,24 +302,12 @@ func TestScreenBuildWithAnExactProtectedReplacementLands(t *testing.T) {
 	p.write(feature, "Feature: other\n")
 	p.run("git", "add", ".kogen/intents/other")
 	p.run("git", "commit", "-qm", "earlier Intent")
-	proposal, err := json.Marshal([]map[string]any{{"path": feature, "before": []byte("Feature: other\n"), "after": []byte("Feature: edited\n")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.write(project.IntentDir(testSlug)+"/protected-changes.json", string(proposal))
 	p.useExecutor("")
-	approval, err := project.ReadApproval(p.root, testSlug)
-	if err != nil {
-		t.Fatal(err)
-	}
-	approval.ProtectedDiffSHA256 = sha(proposal)
-	if err := project.WriteApproval(p.root, *approval); err != nil {
-		t.Fatal(err)
-	}
+	p.allowProtected(project.ProtectedEdit{Path: feature, Reason: "update the scenario"})
 	reviews := 0
-	a := p.build(withExecutor(writes(t, nil), &reviews))
+	a := p.build(withExecutor(writes(t, func(root string) { writeFile(t, filepath.Join(root, feature), "Feature: edited\n", 0o644) }), &reviews))
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
-	eq(t, "replacement", p.run("git", "show", "HEAD:"+feature), "Feature: edited\n")
+	eq(t, "allowed edit", p.run("git", "show", "HEAD:"+feature), "Feature: edited\n")
 }

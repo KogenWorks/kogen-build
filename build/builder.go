@@ -82,16 +82,13 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		}
 		baseline = append(baseline, "- "+p)
 	}
-	transition := ""
-	if b.protected != nil {
-		paths := make([]string, 0, len(b.protected.replacements))
-		for p := range b.protected.replacements {
-			paths = append(paths, p)
+	allowances := ""
+	if len(b.AllowedProtected) > 0 {
+		allowances = "# Allowed protected edits\n\nThe approved Intent permits editing these protected files, only for the stated reason and without weakening any check:\n"
+		for _, edit := range b.AllowedProtected {
+			allowances += "- " + edit.Path + ": " + edit.Reason + "\n"
 		}
-		slices.Sort(paths)
-		transition = "# Exact protected replacements\n\n" +
-			"Build has already written the approved final bytes of these files: " + strings.Join(paths, ", ") +
-			". Leave them and the proposal in " + project.IntentDir(b.Slug) + "/protected-changes.json untouched. Build verifies them before independent Review.\n\n"
+		allowances += "\n"
 	}
 	feature, acceptance, rule := "", "", ""
 	if !review.IsRequestIntent(b.intent.Text) {
@@ -143,7 +140,7 @@ func (b *Attempt) brief() (executor.Brief, error) {
 		"checks: " + strings.Join(checks, "; ") + "\n" +
 		acceptance +
 		"\n" +
-		transition +
+		allowances +
 		"# Protected paths (never edit)\n\n" +
 		protectedIntro + "\n" + strings.Join(baseline, "\n") + "\n\n" +
 		manifestNotice + "\n\n" +
@@ -409,20 +406,6 @@ func (b *Attempt) roundEnd(ctx context.Context) (feedback string, landed bool, e
 		stage = b.StagePlan[len(b.StageProgress.Completed)].ID
 	}
 	in := b.verifyInput(b.Pass)
-	if b.protected != nil && stage == "" {
-		in.Intact = func() error {
-			if err := b.BaselineIntact(); err != nil {
-				return err
-			}
-			if err := b.protectedIntact(true); err != nil {
-				return protectedRefusal(err)
-			}
-			return nil
-		}
-		if err := in.Intact(); err != nil {
-			return "", false, err
-		}
-	}
 	failed, err := b.repairedSetup(ctx)
 	if err != nil {
 		return "", false, err
