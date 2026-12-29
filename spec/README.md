@@ -32,4 +32,4 @@ sh spec/check.sh
 
 ## Outside this spec
 
-Live provider network calls, OS process signals (`SIGTERM`/`SIGKILL`), live Studio rule server network fetches, multi-process test sharding in `build/main_test.go`, and the external Studio replay harness (`replay.Execute`) are outside this offline spec.
+Live provider network calls, OS process signals (`SIGTERM`/`SIGKILL`), multi-process test sharding in `build/main_test.go`, and the external Studio replay harness (`replay.Execute`) are outside this offline spec.

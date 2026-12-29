@@ -97,9 +97,6 @@ type Attempt struct {
 	// State.RestoreUsed, which is.
 	approved  map[string]approvedFile
 	protected *protectedAuthority
-	// studio is the snapshot a fresh Build loaded, or a resumed Build recovered from the cache
-	// that matches its State.StudioRules receipt (nil when the project is not configured).
-	studio *studioSnapshot
 	// roundDone records the builder round in progress in the run record; the ending that
 	// closes the record runs it first (runrecord.go).
 	roundDone func()
@@ -401,10 +398,6 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 			return err
 		}
 	}
-	studio, err := loadStudioRules(ctx, s, root)
-	if err != nil {
-		return err
-	}
 	run, err := StartRun(root)
 	if err != nil {
 		return err
@@ -455,10 +448,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 			Usage: core.ZeroTokens(), AttemptUsage: core.ZeroTokens(), CacheIDs: map[string]string{},
 			StagePlan: plan, StageProgress: initialProgress(plan), Proven: proven,
 		},
-		s: s, deps: in.Deps, repo: repo, cache: provider.NewCache(nil), facts: facts, intent: intent, model: intent.Model, diag: in.Context, ext: ext, studio: studio,
-	}
-	if studio != nil {
-		b.StudioRules = studio.receipt
+		s: s, deps: in.Deps, repo: repo, cache: provider.NewCache(nil), facts: facts, intent: intent, model: intent.Model, diag: in.Context, ext: ext,
 	}
 	b.protectProvided(provided)
 	if err := b.openScreen(); err != nil {

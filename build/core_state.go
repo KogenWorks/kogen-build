@@ -176,10 +176,6 @@ type State struct {
 	// environment (checkreuse.go): a whole-Intent pass on the same key reuses the record. At most
 	// one record per configured check; absent until a check passed.
 	CheckResults []checkResult `json:"check_results,omitempty"`
-	// StudioRules is the receipt of the Studio rule snapshot this Build applied, loaded once when a
-	// fresh Build starts and kept as recorded through resume. Absent for a project without
-	// .kogen/studio-rules.yaml.
-	StudioRules *StudioRules `json:"studio_rules,omitempty"`
 	// ReplayEvidence is the retained replay evidence directory (relative to the checkout, under
 	// .kogen/local) of the latest verified candidate of an enrolled Intent, and ReplayManifest the
 	// SHA-256 of its manifest. A commit lands only on evidence that still matches this digest.

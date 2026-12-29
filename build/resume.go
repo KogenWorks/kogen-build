@@ -397,13 +397,6 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 	if why := b.externalReviewRefusal(); why != "" {
 		return refuse(id, why, "")
 	}
-	// A configured Build's applicable rule block is recovered before any request, from the
-	// producer's verified cache that must match the recorded receipt.
-	if b.StudioRules != nil {
-		if b.studio, err = recoverStudioRules(ctx, s, root, b.StudioRules); err != nil {
-			return err
-		}
-	}
 	evidence.currentIndex, evidence.refreshed = currentIndex, refreshed
 	return nil
 }
