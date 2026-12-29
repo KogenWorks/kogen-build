@@ -11,8 +11,8 @@
   - `01-build-and-custody.md`
   - `02-resume-and-recovery.md`
   - `03-cli-and-reconstruction.md`
-- `spec/features/` — 21 executable Gherkin scenarios one for every `@` ID in `spec/prose/`:
-  - `01-build-and-custody.feature` (`@BLD-1` .. `@BLD-8`)
+- `spec/features/` — 22 executable Gherkin scenarios one for every `@` ID in `spec/prose/`:
+  - `01-build-and-custody.feature` (`@BLD-1` .. `@BLD-9`)
   - `02-resume-and-recovery.feature` (`@RES-1` .. `@RES-7`)
   - `03-cli-and-reconstruction.feature` (`@CLI-1` .. `@CLI-6`)
 - `spec/gherkin_test.go` and `spec/spec_test.go` — zero-dependency Go runner (`//go:build spec`, offline, parallel) executing all scenarios against `build` and a freshly built `cmd/kogen-build` binary.

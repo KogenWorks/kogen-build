@@ -32,7 +32,11 @@ func (b *Attempt) setupAtStart(ctx context.Context) error {
 		return e
 	}
 	b.SetupRepair = strings.Join(append([]string{e.Detail}, e.Lines[:last]...), "\n")
-	b.s.Puts(strings.TrimSuffix(e.Detail, ".") + " before any edit and the Intent repairs setup, so the builder starts and the whole setup runs again on its candidate")
+	next := "the builder starts and the whole setup runs again on its candidate"
+	if b.Proven != nil {
+		next = "the proven commit is applied and the whole setup runs again on it"
+	}
+	b.s.Puts(strings.TrimSuffix(e.Detail, ".") + " before any edit and the Intent repairs setup, so " + next)
 	b.Run.Event(map[string]any{"event": "setup_repair", "failure": b.SetupRepair})
 	return nil
 }

@@ -5,6 +5,9 @@ import "github.com/KogenAI/kogen-loop/sys"
 // rebaseActive replays the checkout's candidate onto the current destination and invalidates
 // the old verification. The normal route then verifies and reviews the resulting tree again.
 func (b *Attempt) rebaseActive() error {
+	if err := b.provenBaseMoved(); err != nil {
+		return err
+	}
 	if err := b.BaselineIntact(); err != nil {
 		return err
 	}

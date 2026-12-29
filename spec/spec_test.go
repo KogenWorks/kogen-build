@@ -1031,6 +1031,51 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
+			re: regexp.MustCompile(`^a fresh kogen-build repository with a request Intent naming a proven commit on origin$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				w.checks = map[string]any{}
+			},
+		},
+		{
+			re: regexp.MustCompile(`^Build runs for the named tree and for a different tree$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				for name, wrong := range map[string]bool{"named": false, "other": true} {
+					fx := newBuildFixture(t)
+					fx.git("remote", "add", "origin", fx.root)
+					fx.git("checkout", "-q", "-b", "lab/change")
+					writeFile(t, filepath.Join(fx.root, "app.txt"), "proven\n", 0o644)
+					fx.git("commit", "-q", "-am", "lab change")
+					tree := fx.git("rev-parse", "HEAD^{tree}")
+					fx.git("checkout", "-q", "main")
+					if wrong {
+						tree = strings.Repeat("0", len(tree))
+					}
+					_ = os.Remove(filepath.Join(fx.root, project.FeaturePath(specSlug)))
+					_ = os.Remove(filepath.Join(fx.root, specSteps))
+					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# Proven change\n\nSlug: "+specSlug+"\nModel: not applicable — the request is the whole contract\n\n## Request\n\n```kogen-commit\nlab/change "+tree+"\n```\n", 0o644)
+					fx.approve(specSlug, "")
+					w.checks[name] = fx
+				}
+			},
+		},
+		{
+			re: regexp.MustCompile(`^the named tree lands as one commit with no builder request while the other stops as candidate/proven_tree without a run$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				named, other := w.checks["named"].(*buildFixture), w.checks["other"].(*buildFixture)
+				exit, outcome, _, err := named.runBuild(specSlug)
+				if exit != 0 || err != nil || outcome.Error != nil {
+					t.Fatalf("named: exit %d err %v %+v", exit, err, outcome.Error)
+				}
+				if got := named.git("show", "HEAD:app.txt"); got != "proven" || len(named.prov.rawRequests()) != 0 {
+					t.Fatalf("named landed %q after %d requests", got, len(named.prov.rawRequests()))
+				}
+				_, outcome, _, _ = other.runBuild(specSlug)
+				if outcome.Error == nil || outcome.Error.Reason != "proven_tree" || len(other.runIDs()) != 0 {
+					t.Fatalf("other: %+v", outcome.Error)
+				}
+			},
+		},
+		{
 			re: regexp.MustCompile(`^a fresh kogen-build repository with an earlier Intent owning "([^"]+)"$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				w.checks = map[string]any{"histFile": m[1]}
@@ -2849,8 +2894,8 @@ func TestLivingSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(scenarios) != 21 {
-		t.Fatalf("expected 21 living spec scenarios, got %d", len(scenarios))
+	if len(scenarios) != 22 {
+		t.Fatalf("expected 22 living spec scenarios, got %d", len(scenarios))
 	}
 	verifyProseTags(t, scenarios)
 	bindings := makeBindings()

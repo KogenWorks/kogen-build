@@ -61,3 +61,9 @@ Feature: Build lifecycle and custody
     Then the opening brief replaces the acceptance line with scripts/screen, protects features/ and scripts/screen, and stops as candidate/acceptance_passes_on_base
     When an external image-capable builder finishes green with a kept capture and makes two unchanged rounds without opening both files
     Then Build stops as candidate/design_comparison_missing
+
+  @BLD-9
+  Scenario: A proven commit lands with no builder request and only as the exact named tree
+    Given a fresh kogen-build repository with a request Intent naming a proven commit on origin
+    When Build runs for the named tree and for a different tree
+    Then the named tree lands as one commit with no builder request while the other stops as candidate/proven_tree without a run

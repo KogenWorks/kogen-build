@@ -277,9 +277,12 @@ var buildRoleNames = []string{"build", "review"}
 
 // buildRoles are the provider roles a Build signs in with: the review's, and the builder's
 // unless an external executor serves it (it uses its own sign-in, never a Kogen provider's).
-func buildRoles(cfg *project.Config) []provider.Role {
+func buildRoles(cfg *project.Config, names ...string) []provider.Role {
+	if len(names) == 0 {
+		names = buildRoleNames
+	}
 	var roles []provider.Role
-	for _, name := range buildRoleNames {
+	for _, name := range names {
 		if role := cfg.Models[name]; !role.External() {
 			roles = append(roles, providerRole(role))
 		}
@@ -292,8 +295,8 @@ func buildRoles(cfg *project.Config) []provider.Role {
 // traffic, one near expiry is refreshed and saved, and the first failure stops the Build
 // before its baseline. A login refusal keeps the producer's error and names the configured
 // role; every other error passes through unchanged.
-func checkLogins(ctx context.Context, s *sys.Session, c *provider.Client, cfg *project.Config) error {
-	for _, name := range buildRoleNames {
+func checkLogins(ctx context.Context, s *sys.Session, c *provider.Client, cfg *project.Config, names []string) error {
+	for _, name := range names {
 		role := cfg.Models[name]
 		if role.External() {
 			continue
@@ -361,9 +364,15 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 		return sys.Fail("intent", "lint", err.Error(), 1)
 	}
 	plan := stageDefs(stages)
-	ext, err := selectExecutor(in.Deps, cfg.Models["build"])
+	proven, err := provenRequest(intent.Text)
 	if err != nil {
 		return err
+	}
+	var ext *externalBuild
+	if proven == nil {
+		if ext, err = selectExecutor(in.Deps, cfg.Models["build"]); err != nil {
+			return err
+		}
 	}
 	reviewer, err := selectReviewer(in.Deps, cfg.Models["review"])
 	if err != nil {
@@ -372,11 +381,17 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if reviewer != nil {
 		in.Deps.Reviewer = reviewer
 	}
-	if err := provider.RequireLogin(s.Getenv("HOME"), buildRoles(cfg)); err != nil {
+	roles := buildRoleNamesFor(proven)
+	if err := provider.RequireLogin(s.Getenv("HOME"), buildRoles(cfg, roles...)); err != nil {
 		return err
 	}
-	if err := checkLogins(ctx, s, in.Deps.Client, cfg); err != nil {
+	if err := checkLogins(ctx, s, in.Deps.Client, cfg, roles); err != nil {
 		return err
+	}
+	if proven != nil {
+		if err := fetchProven(ctx, s, repo, start, proven); err != nil {
+			return err
+		}
 	}
 	if err := verify.RequireTools(s, in.Tools, root, cfg, false); err != nil {
 		return err
@@ -438,7 +453,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 			ApprovalBytes: encodeBase64(approvalFile), WorkingContext: map[string]*OwnerContext{},
 			SourceProvenance: source, PromptCache: map[string]provider.CacheState{},
 			Usage: core.ZeroTokens(), AttemptUsage: core.ZeroTokens(), CacheIDs: map[string]string{},
-			StagePlan: plan, StageProgress: initialProgress(plan),
+			StagePlan: plan, StageProgress: initialProgress(plan), Proven: proven,
 		},
 		s: s, deps: in.Deps, repo: repo, cache: provider.NewCache(nil), facts: facts, intent: intent, model: intent.Model, diag: in.Context, ext: ext, studio: studio,
 	}
@@ -489,6 +504,9 @@ func (b *Attempt) begin(ctx context.Context) error {
 	}
 	if err := b.applyProtectedReplacements(); err != nil {
 		return err
+	}
+	if b.Proven != nil {
+		return b.landProven(ctx)
 	}
 	b.s.Puts("building " + b.Slug)
 	if err := b.facts.update(b, "building", ""); err != nil {
@@ -875,6 +893,9 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	if err := b.historyIntact(tree); err != nil {
 		return verify.Pass{}, err
 	}
+	if err := b.provenUnchanged(tree); err != nil {
+		return verify.Pass{}, err
+	}
 	if green := b.greenGoal; green != nil {
 		b.greenGoal = nil
 		if green.Tree == tree {
@@ -941,6 +962,9 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 		return verify.Pass{}, err
 	}
 	b.LastPass = &pass
+	if err := b.provenHeld(pass); err != nil {
+		return verify.Pass{}, err
+	}
 	return pass, b.Track()
 }
 

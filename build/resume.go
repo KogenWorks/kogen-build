@@ -202,7 +202,7 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 		// A definite commit_failed checkpoint whose reviewed delta replays cleanly onto the
 		// observed destination continues on that new base (the moved-base route) instead of
 		// refusing. Every other moved or uncertain HEAD stays refused.
-		if b.Continuation.Stage == StageCommitFailed && !evidence.correction && evidence.movedBaseRoute {
+		if b.Continuation.Stage == StageCommitFailed && b.Proven == nil && !evidence.correction && evidence.movedBaseRoute {
 			if destTree, err := repo.Resolve(head + "^{tree}"); err == nil && destTree != doc.Candidate && destTree != b.Continuation.Tree {
 				if rebased, ok := cleanReplayTree(repo, evidence.gitEnv, b.Start, head, doc.Candidate); ok {
 					if branch, err := repo.OK("rev-parse", "--symbolic-full-name", "HEAD"); err == nil && strings.HasPrefix(strings.TrimSpace(branch), "refs/heads/") {
@@ -228,6 +228,9 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 	}
 	if slices.Contains([]string{StageTool, StageCommit, StageStartup}, b.Continuation.Stage) {
 		return refuse(id, "uncertain "+b.Continuation.Stage+" boundary; inspect effects before starting a freshly approved Build", "")
+	}
+	if b.Proven != nil && b.reviewBlocked() {
+		return refuse(id, "Review blocked a proven commit, which cannot be repaired; prove a new commit and approve again", "")
 	}
 	if b.Blocker != nil {
 		return refuse(id, "protected-contract blocker requires correction and fresh approval", "")

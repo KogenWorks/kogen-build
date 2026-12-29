@@ -272,7 +272,7 @@ func (f *localFacts) update(b *Attempt, phase, outcome string) error {
 	switch {
 	case b.Blocker != nil:
 		status = "unsupported"
-	case outcome == "baseline_changed" || outcome == "head_moved":
+	case outcome == "baseline_changed" || outcome == "head_moved" || outcome == "proven_base" || b.Proven != nil && b.reviewBlocked():
 		status = "unsupported"
 	case slices.Contains([]string{StageStartup, StageTool, StageCommit}, b.Continuation.Stage):
 		status = "unsupported"

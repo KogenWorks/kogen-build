@@ -611,7 +611,7 @@ func (b *Attempt) resumeStage(ctx context.Context) error {
 	if why := b.builderResumeRefusal(); why != "" {
 		return core.ResumeRefused(why)
 	}
-	if err := provider.RequireLogin(b.s.Getenv("HOME"), buildRoles(b.Config)); err != nil {
+	if err := provider.RequireLogin(b.s.Getenv("HOME"), buildRoles(b.Config, buildRoleNamesFor(b.Proven)...)); err != nil {
 		return err
 	}
 	c := b.Continuation

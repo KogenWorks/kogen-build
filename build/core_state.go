@@ -164,8 +164,9 @@ type State struct {
 	DesignComparisons int `json:"design_comparisons,omitempty"`
 	// Screen is what a screen Build decided when it started (screen.go); absent for every other
 	// Build.
-	Screen   *screenBuild `json:"screen,omitempty"`
-	Provided []string     `json:"provided,omitempty"`
+	Screen   *screenBuild  `json:"screen,omitempty"`
+	Provided []string      `json:"provided,omitempty"`
+	Proven   *ProvenCommit `json:"proven,omitempty"`
 	// CheckBaseline is the result of every configured check, in configured order, on the
 	// unchanged tree before the builder edited anything (AUT-5): diagnostic evidence kept
 	// through every checkpoint, never a waiver. Absent for a Build that collected none.

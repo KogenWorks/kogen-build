@@ -32,12 +32,18 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	if err := b.BaselineIntact(); err != nil {
 		return false, err
 	}
+	if err := b.provenBaseMoved(); err != nil {
+		return false, err
+	}
 	if err := b.headIntact(); err != nil {
 		return false, err
 	}
 	pass, review := ap.Pass, ap.Review
 	tree, err := snapshotTree(b.repo, b.Start, b.Excluded)
 	if err != nil {
+		return false, err
+	}
+	if err := b.provenUnchanged(tree); err != nil {
 		return false, err
 	}
 	if !(pass.Green && pass.Clean && review.Tree == pass.Tree) || tree != pass.Tree {
@@ -134,7 +140,11 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		b.s.Puts(fmt.Sprintf("already present %s at HEAD %s (Build %s)", b.Slug, commit, b.Run.ID))
 	} else {
 		b.s.Puts(fmt.Sprintf("landed %s %s (Build %s)", b.Slug, short(commit), b.Run.ID))
-		b.s.Puts("  build model: " + roleIdentity(b.Config.Models["build"]))
+		builder := roleIdentity(b.Config.Models["build"])
+		if b.Proven != nil {
+			builder = "none, proven commit " + short(b.Proven.Commit)
+		}
+		b.s.Puts("  build model: " + builder)
 		b.s.Puts("  review model: " + roleIdentity(b.Config.Models["review"]))
 	}
 	for _, p := range retired {
