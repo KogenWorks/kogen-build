@@ -59,8 +59,7 @@ type Attempt struct {
 	observationEnv   []string // private Git object store during model-free preflight only
 	freshCorrection  bool     // every correction verification runs all configured checks
 	activeRebase     bool     // a moved active base must not restart builder work
-	inReviewVerify   bool
-	callerIndexMoved bool // a caller commit through this checkout moved the index during a round
+	callerIndexMoved bool     // a caller commit through this checkout moved the index during a round
 	roundIndex       string
 	repo             *git.Repo
 	cache            *provider.Cache
@@ -148,7 +147,6 @@ func recordOutcome(out *Outcome, b *Attempt, err error) {
 	}
 	out.Checks = []verify.CommandResult{}
 	out.PreFailingChecks = nil
-	out.UnreliableChecks = nil
 	out.Error = nil
 	errors.As(err, &out.Error)
 	if b != nil && out.Error != nil {
@@ -161,9 +159,6 @@ func recordOutcome(out *Outcome, b *Attempt, err error) {
 		out.Checks = append(out.Checks, b.LastPass.Checks...)
 	}
 	out.PreFailingChecks = b.preFailingChecks()
-	if len(b.UnreliableChecks) > 0 {
-		out.UnreliableChecks = append([]UnreliableCheck{}, b.UnreliableChecks...)
-	}
 	out.Tree, _ = snapshotTree(b.repo, b.Start, b.Excluded)
 }
 
@@ -955,9 +950,6 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 				return verify.Pass{}, err
 			}
 		}
-	}
-	if err := b.checkUnreliable(ctx, &pass); err != nil {
-		return verify.Pass{}, err
 	}
 	if err := b.checkAddedSilencing(&pass); err != nil {
 		return verify.Pass{}, err

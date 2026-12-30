@@ -156,12 +156,7 @@ func (e reviewEnv) Prefill(role project.Role, instructions string, defs, input [
 }
 func (e reviewEnv) Custody() error { return e.b.validateWorkingContext() }
 
-func (e reviewEnv) Verify(ctx context.Context) (verify.Pass, error) {
-	prev := e.b.inReviewVerify
-	e.b.inReviewVerify = true
-	defer func() { e.b.inReviewVerify = prev }()
-	return e.b.Verify(ctx)
-}
+func (e reviewEnv) Verify(ctx context.Context) (verify.Pass, error) { return e.b.Verify(ctx) }
 func (e reviewEnv) Feedback(pass verify.Pass, completion string) string {
 	return e.b.PassFeedback(pass, completion)
 }

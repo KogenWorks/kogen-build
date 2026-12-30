@@ -164,7 +164,7 @@ func TestAPassWhoseFullSuiteFailsAfterItsTargetedCheckPassedIsNotGreen(t *testin
 	pass := state["last_pass"].(map[string]any)
 	eq(t, "green", pass["green"], any(false))
 	eq(t, "failing", pass["failing"], any([]any{"first"}))
-	eq(t, "executions", executionsOf(t, log), []string{"first", "second", "first", "second", "second", "first", "first", "first"})
+	eq(t, "executions", executionsOf(t, log), []string{"first", "second", "first", "second", "second", "first"})
 }
 
 // checkAttempt is an Attempt on a temporary checkout with a session of the given environment.

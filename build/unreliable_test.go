@@ -1,262 +1,243 @@
 package build
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/project"
 )
 
-func TestUnreliableCheckPassesOnCandidateRerun(t *testing.T) {
+func TestFailingCheckAlsoFailingOnBaseRefusesCommit(t *testing.T) {
+	t.Parallel()
+	stateFile := filepath.Join(t.TempDir(), "base-fail-count")
+	checkCmd := fmt.Sprintf(`sh -c 'n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$1"; echo BROKEN-ON-BOTH; exit 5' _ %q`, stateFile)
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "both-fail", Run: checkCmd},
+		}
+	})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "updated\n"}))
+	f.then(sayings(5)...)
+	start := e.head()
+	a := e.reviewed()
+	if a.exit != 1 {
+		t.Fatalf("got exit=%d err=%v, want exit=1\n%s", a.exit, a.err, a.shown())
+	}
+	eq(t, "head", e.head(), start)
+	id := e.onlyRun()
+	res := e.result(id)
+	if _, present := res["unreliable_checks"]; present {
+		t.Fatalf("got unreliable_checks=%v, want absent", res["unreliable_checks"])
+	}
+	if strings.Contains(strings.ToLower(a.out.String()), "excused") {
+		t.Fatalf("got excused in stdout:\n%s", a.out.String())
+	}
+	if strings.Contains(strings.ToLower(a.out.String()), "unreliable") {
+		t.Fatalf("got unreliable in stdout:\n%s", a.out.String())
+	}
+	still := stringSlice(t, res["still_failing"])
+	if !slices.Contains(still, "both-fail") {
+		t.Fatalf("got still_failing=%v, want both-fail", still)
+	}
+	contains(t, "stdout", a.out.String(), "both-fail")
+	eq(t, "unreliable_check events", len(eventsNamed(e.events(id), "unreliable_check")), 0)
+	eq(t, "unreliable_check_rerun events", len(eventsNamed(e.events(id), "unreliable_check_rerun")), 0)
+}
+
+func TestCheckFailingOnceDoesNotCommitWithoutBuilderRoundPassing(t *testing.T) {
 	t.Parallel()
 	stateFile := filepath.Join(t.TempDir(), "flaky-count")
 	flakyCmd := fmt.Sprintf(`sh -c 'n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$1"; if [ "$n" -eq 2 ]; then echo FLAKY-ONCE; exit 7; fi; echo FLAKY-OK' _ %q`, stateFile)
-	afterMarker := filepath.Join(t.TempDir(), "after-ran")
-	afterCmd := fmt.Sprintf(`sh -c 'echo ran > "$1"; echo AFTER-OK' _ %q`, afterMarker)
 	e := newEnv(t, func(c *project.Config) {
 		c.Checks = []project.Check{
 			{Name: "flaky", Run: flakyCmd},
-			{Name: "after", Run: afterCmd},
 		}
 	})
 	f := e.prov
 	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "updated\n"}))
-	f.then(submit(f, "approve"))
-	var outcome Outcome
-	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
-	if a.exit != 0 || a.err != nil {
-		t.Fatalf("got exit=%d err=%v, want exit=0 err=nil\n%s", a.exit, a.err, a.shown())
-	}
-	id := e.onlyRun()
-	res := e.result(id)
-	eq(t, "outcome", res["outcome"], any("landed"))
-	rawList, ok := res["unreliable_checks"].([]any)
-	if !ok || len(rawList) != 1 {
-		t.Fatalf("got unreliable_checks=%v, want 1 entry", res["unreliable_checks"])
-	}
-	entry := rawList[0].(map[string]any)
-	eq(t, "name", entry["name"], any("flaky"))
-	eq(t, "candidate_status", entry["candidate_status"], any(float64(7)))
-	eq(t, "candidate_rerun_status", entry["candidate_rerun_status"], any(float64(0)))
-	eq(t, "base_status", entry["base_status"], any(float64(0)))
-	if len(outcome.UnreliableChecks) != 1 || outcome.UnreliableChecks[0].Name != "flaky" {
-		t.Fatalf("got outcome.UnreliableChecks=%+v, want 1 flaky entry", outcome.UnreliableChecks)
-	}
-	evs := eventsNamed(e.events(id), "unreliable_check")
-	eq(t, "unreliable_check events", len(evs), 1)
-	if _, err := os.Stat(afterMarker); err != nil {
-		t.Fatalf("got after check not run (%v), want after check executed", err)
-	}
-	contains(t, "stdout", a.out.String(), "unreliable check flaky")
-	contains(t, "stdout", a.out.String(), "flaky: passed → failed (excused; candidate=7, candidate rerun=0, base=0)")
-}
-
-func TestUnreliableCheckAlsoFailsOnBase(t *testing.T) {
-	t.Parallel()
-	stateFile := filepath.Join(t.TempDir(), "base-flaky-count")
-	flakyCmd := fmt.Sprintf(`sh -c 'n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$1"; if [ "$n" -eq 1 ]; then echo BASELINE-LUCKY-PASS; exit 0; fi; echo ALWAYS-FAIL-AFTER; exit 5' _ %q`, stateFile)
-	afterMarker := filepath.Join(t.TempDir(), "after-base-ran")
-	afterCmd := fmt.Sprintf(`sh -c 'echo ran > "$1"; echo AFTER-OK' _ %q`, afterMarker)
-	e := newEnv(t, func(c *project.Config) {
-		c.Checks = []project.Check{
-			{Name: "flaky", Run: flakyCmd},
-			{Name: "after", Run: afterCmd},
-		}
-	})
-	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "updated\n"}))
-	f.then(submit(f, "approve"))
-	var outcome Outcome
-	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
-	if a.exit != 0 || a.err != nil {
-		t.Fatalf("got exit=%d err=%v, want exit=0 err=nil\n%s", a.exit, a.err, a.shown())
-	}
-	id := e.onlyRun()
-	res := e.result(id)
-	eq(t, "outcome", res["outcome"], any("landed"))
-	rawList, ok := res["unreliable_checks"].([]any)
-	if !ok || len(rawList) != 1 {
-		t.Fatalf("got unreliable_checks=%v, want 1 entry", res["unreliable_checks"])
-	}
-	entry := rawList[0].(map[string]any)
-	eq(t, "name", entry["name"], any("flaky"))
-	eq(t, "candidate_status", entry["candidate_status"], any(float64(5)))
-	eq(t, "candidate_rerun_status", entry["candidate_rerun_status"], any(float64(5)))
-	eq(t, "base_status", entry["base_status"], any(float64(5)))
-	if len(outcome.UnreliableChecks) != 1 || outcome.UnreliableChecks[0].BaseStatus != 5 {
-		t.Fatalf("got outcome.UnreliableChecks=%+v, want BaseStatus=5", outcome.UnreliableChecks)
-	}
-	if _, err := os.Stat(afterMarker); err != nil {
-		t.Fatalf("got after check not run (%v), want after check executed", err)
-	}
-	contains(t, "stdout", a.out.String(), "unreliable check flaky")
-	contains(t, "stdout", a.out.String(), "flaky: passed → failed (excused; candidate=5, candidate rerun=5, base=5)")
-}
-
-func TestConsistentCandidateFailurePassingOnBaseStillRefuses(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t, func(c *project.Config) {
-		c.Checks = []project.Check{
-			{Name: "guard", Run: `grep -qx ok status.txt || { echo GUARD-BROKEN; exit 9; }`},
-		}
-	})
-	e.committing(map[string]string{"status.txt": "ok\n"})
-	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "status.txt", "content": "bad\n"}))
 	f.then(sayings(5)...)
 	start := e.head()
-	var outcome Outcome
-	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
+	a := e.reviewed()
 	if a.exit != 1 {
 		t.Fatalf("got exit=%d err=%v, want exit=1\n%s", a.exit, a.err, a.shown())
 	}
+	eq(t, "head", e.head(), start)
 	id := e.onlyRun()
 	res := e.result(id)
 	if _, present := res["unreliable_checks"]; present {
 		t.Fatalf("got unreliable_checks=%v, want absent", res["unreliable_checks"])
 	}
-	eq(t, "outcome.UnreliableChecks", len(outcome.UnreliableChecks), 0)
-	eq(t, "head", e.head(), start)
+	still := stringSlice(t, res["still_failing"])
+	if !slices.Contains(still, "flaky") {
+		t.Fatalf("got still_failing=%v, want flaky", still)
+	}
+	if strings.Contains(strings.ToLower(a.out.String()), "excused") {
+		t.Fatalf("got excused in stdout:\n%s", a.out.String())
+	}
+	if strings.Contains(strings.ToLower(a.out.String()), "unreliable") {
+		t.Fatalf("got unreliable in stdout:\n%s", a.out.String())
+	}
 	eq(t, "unreliable_check events", len(eventsNamed(e.events(id), "unreliable_check")), 0)
-	reruns := eventsNamed(e.events(id), "unreliable_check_rerun")
-	if len(reruns) == 0 {
-		t.Fatalf("got 0 unreliable_check_rerun events, want at least 1")
-	}
-	eq(t, "rerun base_status", reruns[0]["base_status"], any(float64(0)))
-	eq(t, "rerun candidate_rerun_status", reruns[0]["candidate_rerun_status"], any(float64(9)))
-	eq(t, "rerun unreliable", reruns[0]["unreliable"], any(false))
+	eq(t, "unreliable_check_rerun events", len(eventsNamed(e.events(id), "unreliable_check_rerun")), 0)
 }
 
-func TestBaseRerunRunsSetupAndRefusesRegression(t *testing.T) {
+func TestCheckFailingOnceCommitsAfterBuilderRoundPasses(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, func(c *project.Config) {
-		c.Setup = []string{`sh -c 'mkdir -p .tools && echo ready > .tools/marker'`}
-		c.Checks = []project.Check{
-			{Name: "needs-setup", Run: `sh -c 'test -f .tools/marker || { echo TOOL-MISSING; exit 12; }; grep -qx ok status.txt || { echo CHECK-BROKEN; exit 9; }'`},
-		}
-	})
-	e.committing(map[string]string{"status.txt": "ok\n"})
-	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "status.txt", "content": "bad\n"}))
-	f.then(sayings(5)...)
-	start := e.head()
-	var outcome Outcome
-	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
-	if a.exit != 1 {
-		t.Fatalf("got exit=%d err=%v, want exit=1\n%s", a.exit, a.err, a.shown())
-	}
-	id := e.onlyRun()
-	res := e.result(id)
-	if _, present := res["unreliable_checks"]; present {
-		t.Fatalf("got unreliable_checks=%v, want absent", res["unreliable_checks"])
-	}
-	eq(t, "outcome.UnreliableChecks", len(outcome.UnreliableChecks), 0)
-	eq(t, "head", e.head(), start)
-	reruns := eventsNamed(e.events(id), "unreliable_check_rerun")
-	if len(reruns) == 0 {
-		t.Fatalf("got 0 unreliable_check_rerun events, want at least 1")
-	}
-	eq(t, "rerun base_status", reruns[0]["base_status"], any(float64(0)))
-	eq(t, "rerun candidate_rerun_status", reruns[0]["candidate_rerun_status"], any(float64(9)))
-	eq(t, "rerun unreliable", reruns[0]["unreliable"], any(false))
-}
-
-func TestBaseRerunRunsSetupAndExcusesFailureOnSetUpBase(t *testing.T) {
-	t.Parallel()
-	stateFile := filepath.Join(t.TempDir(), "setup-flaky-count")
-	flakyCmd := fmt.Sprintf(`sh -c 'test -f .tools/marker || { echo TOOL-MISSING; exit 12; }; n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$1"; if [ "$n" -eq 1 ]; then echo BASELINE-OK; exit 0; fi; echo FLAKY-ON-SETUP-BASE; exit 5' _ %q`, stateFile)
-	e := newEnv(t, func(c *project.Config) {
-		c.Setup = []string{`sh -c 'mkdir -p .tools && echo ready > .tools/marker'`}
-		c.Checks = []project.Check{
-			{Name: "needs-setup", Run: flakyCmd},
-		}
-	})
-	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "updated\n"}))
-	f.then(submit(f, "approve"))
-	var outcome Outcome
-	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
-	if a.exit != 0 || a.err != nil {
-		t.Fatalf("got exit=%d err=%v, want exit=0 err=nil\n%s", a.exit, a.err, a.shown())
-	}
-	id := e.onlyRun()
-	res := e.result(id)
-	eq(t, "outcome", res["outcome"], any("landed"))
-	rawList, ok := res["unreliable_checks"].([]any)
-	if !ok || len(rawList) != 1 {
-		t.Fatalf("got unreliable_checks=%v, want 1 entry", res["unreliable_checks"])
-	}
-	entry := rawList[0].(map[string]any)
-	eq(t, "candidate_status", entry["candidate_status"], any(float64(5)))
-	eq(t, "candidate_rerun_status", entry["candidate_rerun_status"], any(float64(5)))
-	eq(t, "base_status", entry["base_status"], any(float64(5)))
-	contains(t, "stdout", a.out.String(), "needs-setup: passed → failed (excused; candidate=5, candidate rerun=5, base=5)")
-	comp := res["check_comparison"].(map[string]any)
-	checks := comp["checks"].([]any)
-	after := checks[0].(map[string]any)["after"].(map[string]any)
-	eq(t, "after state", after["state"], any("failed (excused)"))
-	eq(t, "after candidate_status", after["candidate_status"], any(float64(5)))
-	eq(t, "after candidate_rerun_status", after["candidate_rerun_status"], any(float64(5)))
-	eq(t, "after base_status", after["base_status"], any(float64(5)))
-}
-
-func TestBaseRerunSetupFailureDoesNotExcuseCandidate(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t, func(c *project.Config) {
-		c.Setup = []string{`sh -c 'case "$PWD" in *kogen-base-check-*) echo BASE-SETUP-BOOM; exit 19;; esac; mkdir -p .tools && echo ready > .tools/marker'`}
-		c.Checks = []project.Check{
-			{Name: "guard", Run: `sh -c 'test -f .tools/marker && grep -qx ok status.txt || { echo GUARD-BROKEN; exit 9; }'`},
-		}
-	})
-	e.committing(map[string]string{"status.txt": "ok\n"})
-	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "status.txt", "content": "bad\n"}))
-	f.then(sayings(5)...)
-	start := e.head()
-	var outcome Outcome
-	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
-	if a.exit != 1 {
-		t.Fatalf("got exit=%d err=%v, want exit=1\n%s", a.exit, a.err, a.shown())
-	}
-	id := e.onlyRun()
-	res := e.result(id)
-	if _, present := res["unreliable_checks"]; present {
-		t.Fatalf("got unreliable_checks=%v, want absent", res["unreliable_checks"])
-	}
-	eq(t, "outcome.UnreliableChecks", len(outcome.UnreliableChecks), 0)
-	eq(t, "head", e.head(), start)
-	contains(t, "stdout", a.out.String(), "base rerun setup failed")
-	reruns := eventsNamed(e.events(id), "unreliable_check_rerun")
-	if len(reruns) == 0 {
-		t.Fatalf("got 0 unreliable_check_rerun events, want at least 1")
-	}
-	eq(t, "rerun base_setup_failed", reruns[0]["base_setup_failed"], any(true))
-	eq(t, "rerun unreliable", reruns[0]["unreliable"], any(false))
-}
-
-func TestBaseRerunSetupFailureStillAllowsFlakyCandidateRerun(t *testing.T) {
-	t.Parallel()
-	stateFile := filepath.Join(t.TempDir(), "flaky-setup-fail-count")
+	stateFile := filepath.Join(t.TempDir(), "flaky-round-count")
 	flakyCmd := fmt.Sprintf(`sh -c 'n=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$1"; if [ "$n" -eq 2 ]; then echo FLAKY-ONCE; exit 7; fi; echo FLAKY-OK' _ %q`, stateFile)
 	e := newEnv(t, func(c *project.Config) {
-		c.Setup = []string{`sh -c 'case "$PWD" in *kogen-base-check-*) echo BASE-SETUP-BOOM; exit 19;; esac'`}
 		c.Checks = []project.Check{
 			{Name: "flaky", Run: flakyCmd},
 		}
 	})
 	f := e.prov
-	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "updated\n"}))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "first\n"}))
+	f.then(says("saw failure, updating"))
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "second\n"}))
+	f.then(says("done"))
 	f.then(submit(f, "approve"))
-	var outcome Outcome
-	a := e.reviewed(func(in *Input) { in.Outcome = &outcome })
+	start := e.head()
+	a := e.reviewed()
 	if a.exit != 0 || a.err != nil {
 		t.Fatalf("got exit=%d err=%v, want exit=0 err=nil\n%s", a.exit, a.err, a.shown())
+	}
+	if e.head() == start {
+		t.Fatalf("got head unchanged at %s, want commit", start)
 	}
 	id := e.onlyRun()
 	res := e.result(id)
 	eq(t, "outcome", res["outcome"], any("landed"))
-	contains(t, "stdout", a.out.String(), "base rerun setup failed")
-	contains(t, "stdout", a.out.String(), "flaky: passed → failed (excused; candidate=7, candidate rerun=0, base=setup failed)")
+	if _, present := res["unreliable_checks"]; present {
+		t.Fatalf("got unreliable_checks=%v, want absent", res["unreliable_checks"])
+	}
+	eq(t, "unreliable_check events", len(eventsNamed(e.events(id), "unreliable_check")), 0)
+	eq(t, "unreliable_check_rerun events", len(eventsNamed(e.events(id), "unreliable_check_rerun")), 0)
+}
+
+func TestResumeSavedBuildWithForgivenPassRerunsChecksAndRefusesCommit(t *testing.T) {
+	t.Parallel()
+	gateFile := filepath.Join(t.TempDir(), "gate")
+	if err := os.WriteFile(gateFile, []byte("pass\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	guardCmd := fmt.Sprintf(`sh -c 'grep -qx pass "$1" || { echo GUARD-FAIL; exit 5; }' _ %q`, gateFile)
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "guard", Run: guardCmd},
+		}
+	})
+	start := e.head()
+	id, _ := e.commitFailedBuild()
+	cpPath := e.runPath(id, "checkpoint.json")
+	raw, err := os.ReadFile(cpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, why := decodeCheckpoint(raw)
+	if why != "" {
+		t.Fatalf("got decodeCheckpoint why=%q, want empty", why)
+	}
+	passN := loaded.State.LastPass.N
+	var cp map[string]any
+	if err := json.Unmarshal(raw, &cp); err != nil {
+		t.Fatal(err)
+	}
+	state := cp["state"].(map[string]any)
+	state["unreliable_checks"] = []map[string]any{
+		{
+			"name":                   "guard",
+			"command":                guardCmd,
+			"pass":                   passN,
+			"candidate_status":       5,
+			"candidate_rerun_status": 5,
+			"base_status":            5,
+		},
+	}
+	delete(state, "check_results")
+	updated, err := json.Marshal(cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cpPath, updated, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gateFile, []byte("fail\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.fixSigner()
+	r := e.resume(id)
+	if r.exit != 1 {
+		t.Fatalf("got exit=%d err=%v, want exit=1\n%s", r.exit, r.err, r.shown())
+	}
+	eq(t, "head", e.head(), start)
+	child := ""
+	for _, c := range e.runIDs() {
+		if c != id {
+			child = c
+		}
+	}
+	if child == "" {
+		t.Fatal("got no child run")
+	}
+	res := e.result(child)
+	if _, present := res["unreliable_checks"]; present {
+		t.Fatalf("got unreliable_checks=%v, want absent", res["unreliable_checks"])
+	}
+	still := stringSlice(t, res["still_failing"])
+	if !slices.Contains(still, "guard") {
+		t.Fatalf("got still_failing=%v, want guard", still)
+	}
+	contains(t, "stdout", r.out.String(), "guard")
+	if strings.Contains(strings.ToLower(r.out.String()), "excused") {
+		t.Fatalf("got excused in stdout:\n%s", r.out.String())
+	}
+}
+
+func TestAllChecksPassingCommitsAsToday(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, func(c *project.Config) {
+		c.Checks = []project.Check{
+			{Name: "always-pass", Run: `sh -c 'echo OK'`},
+		}
+	})
+	f := e.prov
+	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "ok\n"}))
+	f.then(submit(f, "approve"))
+	start := e.head()
+	a := e.reviewed()
+	if a.exit != 0 || a.err != nil {
+		t.Fatalf("got exit=%d err=%v, want exit=0 err=nil\n%s", a.exit, a.err, a.shown())
+	}
+	if e.head() == start {
+		t.Fatalf("got head unchanged at %s, want commit", start)
+	}
+	id := e.onlyRun()
+	res := e.result(id)
+	eq(t, "outcome", res["outcome"], any("landed"))
+	if _, present := res["unreliable_checks"]; present {
+		t.Fatalf("got unreliable_checks=%v, want absent", res["unreliable_checks"])
+	}
+}
+
+func stringSlice(t *testing.T, v any) []string {
+	t.Helper()
+	raw, ok := v.([]any)
+	if !ok {
+		t.Fatalf("got %T (%v), want []any", v, v)
+	}
+	out := make([]string, len(raw))
+	for i, item := range raw {
+		s, ok := item.(string)
+		if !ok {
+			t.Fatalf("got element %T (%v), want string", item, item)
+		}
+		out[i] = s
+	}
+	return out
 }

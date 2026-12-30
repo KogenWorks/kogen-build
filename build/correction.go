@@ -142,6 +142,9 @@ func (in ResumeInput) executeCorrection(ctx context.Context, s *sys.Session, pla
 	// Earlier check results cannot authorize the fresh correction pass.
 	evidence.b.CheckResults = nil
 	evidence.b.freshCorrection = true
+	if evidence.forgiven && evidence.b.LastPass != nil {
+		evidence.b.LastPass.Green = false
+	}
 	agent.ApplyBuildReview(in.Deps.Client)
 	if err := startResumedRun(s, in, repo, evidence, out); err != nil {
 		return err

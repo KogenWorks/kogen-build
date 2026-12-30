@@ -382,7 +382,31 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 		return refuse(id, why, "")
 	}
 	evidence.currentIndex, evidence.refreshed = currentIndex, refreshed
+	evidence.forgiven = hasForgivenPass(doc.State, b)
 	return nil
+}
+
+func hasForgivenPass(raw json.RawMessage, b *Attempt) bool {
+	var legacy struct {
+		UnreliableChecks []struct {
+			Pass int `json:"pass"`
+		} `json:"unreliable_checks"`
+	}
+	if json.Unmarshal(raw, &legacy) != nil || len(legacy.UnreliableChecks) == 0 {
+		return false
+	}
+	for _, u := range legacy.UnreliableChecks {
+		if b.LastPass != nil && b.LastPass.N == u.Pass {
+			return true
+		}
+		if b.Continuation.Pass != nil && b.Continuation.Pass.N == u.Pass {
+			return true
+		}
+		if b.Continuation.Base != nil && b.Continuation.Base.N == u.Pass {
+			return true
+		}
+	}
+	return false
 }
 
 type resumeEvidence struct {
@@ -391,6 +415,7 @@ type resumeEvidence struct {
 	doc               Checkpoint
 	raw, currentIndex []byte
 	refreshed, landed bool
+	forgiven          bool
 	// correction marks the corrected-candidate continuation: the saved-candidate-tree equality
 	// check is replaced by the no_progress outcome gate and the unrelated-path gate, and the
 	// observed candidate tree and changed paths are kept for the CorrectionPlan.
@@ -432,6 +457,30 @@ func continueResume(ctx context.Context, s *sys.Session, in ResumeInput, repo *g
 	}
 	if evidence.movedBase {
 		return evidence.b.resumeMovedBase(ctx, evidence)
+	}
+	if evidence.forgiven {
+		b := evidence.b
+		switch b.Continuation.Stage {
+		case StageCommitFailed, StageReview, StageReviewVerify, StageReviewRetry, StageReviewOnly:
+			pass, err := b.Verify(ctx)
+			if err != nil {
+				return err
+			}
+			if !pass.Green {
+				return sys.Fail("verification", "check_failed",
+					"saved pass rested on a forgiven failure; checks failed on resume: "+strings.Join(pass.Failing, ", "), 1)
+			}
+			if b.Continuation.Pass != nil {
+				b.Continuation.Pass = &pass
+			}
+			if b.Continuation.Base != nil {
+				b.Continuation.Base = &pass
+			}
+		default:
+			if b.LastPass != nil {
+				b.LastPass.Green = false
+			}
+		}
 	}
 	return evidence.b.resumeStage(ctx)
 }

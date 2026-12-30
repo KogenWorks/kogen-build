@@ -56,9 +56,6 @@ func (b *Attempt) result(outcome string, extra map[string]any) map[string]any {
 	if c := b.comparisonRecord(); c != nil {
 		m["check_comparison"] = c
 	}
-	if len(b.UnreliableChecks) > 0 {
-		m["unreliable_checks"] = b.UnreliableChecks
-	}
 	if proofs := b.oneTimeProofRecords(); len(proofs) > 0 {
 		m["one_time_proofs"] = proofs
 	}
