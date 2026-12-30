@@ -170,14 +170,9 @@ type State struct {
 	// CheckBaseline is the result of every configured check, in configured order, on the
 	// unchanged tree before the builder edited anything (AUT-5): diagnostic evidence kept
 	// through every checkpoint, never a waiver. Absent for a Build that collected none.
-	CheckBaseline      []verify.CommandResult `json:"check_baseline,omitempty"`
-	CheckBaselineTimes map[string]checkTime   `json:"check_baseline_times,omitempty"`
-	CheckTimings       []CheckTiming          `json:"check_timings,omitempty"`
-	SlowdownRepairUsed bool                   `json:"slowdown_repair_used,omitempty"`
-	SlowdownRepaired   []string               `json:"slowdown_repaired,omitempty"`
-	SlowdownStopped    bool                   `json:"slowdown_stopped,omitempty"`
-	UnreliableChecks   []UnreliableCheck      `json:"unreliable_checks,omitempty"`
-	SetupRepair        string                 `json:"setup_repair,omitempty"`
+	CheckBaseline    []verify.CommandResult `json:"check_baseline,omitempty"`
+	UnreliableChecks []UnreliableCheck      `json:"unreliable_checks,omitempty"`
+	SetupRepair      string                 `json:"setup_repair,omitempty"`
 	// CheckResults is the Build's ledger of passed checks, keyed by the check, the tree and the
 	// environment (checkreuse.go): a whole-Intent pass on the same key reuses the record. At most
 	// one record per configured check; absent until a check passed.

@@ -166,9 +166,6 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	for _, line := range b.comparisonLines() {
 		b.s.Puts(line)
 	}
-	for _, line := range b.timingLines() {
-		b.s.Puts(line)
-	}
 	line := "  review: approved"
 	if len(notes) > 0 {
 		line += fmt.Sprintf(", %d note(s)", len(notes))

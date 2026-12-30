@@ -98,7 +98,6 @@ func (b *Attempt) reportBaselineStop() {
 // the collection. Only an execution error (or an interrupt) does.
 func (b *Attempt) recordBaseline(ctx context.Context) error {
 	b.CheckBaseline = nil
-	b.CheckBaselineTimes = nil
 	began := time.Now()
 	timings := []any{}
 	// The tree and environment of the baseline's checks, before the first and after the last, and
@@ -167,9 +166,6 @@ func (b *Attempt) recordBaseline(ctx context.Context) error {
 		wall := ended.Sub(started).Milliseconds()
 		b.Run.Event(map[string]any{"event": "command_result", "name": c.Name, "status": r.Status, "output": Cap(r.Output),
 			"started_at": isoTime(started), "ended_at": isoTime(ended), "wall_ms": wall})
-		if r.Status == 0 && !isSyntheticCheck(c.Name) {
-			b.recordBaselineTime(c.Name, wall)
-		}
 		shadow.observe(probe, c.Name, r.Status, wall)
 		timings = append(timings, map[string]any{"name": c.Name, "started_at": isoTime(started), "ended_at": isoTime(ended), "wall_ms": wall})
 		result := verify.CommandResult{Name: c.Name, Command: c.Run, Status: r.Status, Output: verify.Cap(r.Output)}

@@ -23,7 +23,6 @@ type checkResult struct {
 	Environment string `json:"environment"`
 	Key         string `json:"key"`
 	Output      string `json:"output"`
-	WallMS      *int64 `json:"wall_ms,omitempty"`
 }
 
 func checkKey(name, command, tree, environment string) string {
@@ -87,21 +86,8 @@ func (b *Attempt) ledgerFind(c project.Check, tree, environment string) (checkRe
 // ledgerRecord keeps a passed execution of a configured check, replacing that check's previous
 // record.
 func (b *Attempt) ledgerRecord(c project.Check, p checkPoint, i int, output string) checkResult {
-	var wall *int64
-	if b.lastPassTimes != nil {
-		if w, ok := b.lastPassTimes[c.Name]; ok {
-			v := w
-			wall = &v
-		}
-	}
-	if wall == nil {
-		if w, ok := b.baselineMeasuredTime(c.Name); ok {
-			v := w
-			wall = &v
-		}
-	}
 	r := checkResult{Name: c.Name, Command: c.Run, Tree: p.tree, Environment: p.envs[i],
-		Key: checkKey(c.Name, c.Run, p.tree, p.envs[i]), Output: verify.Cap(output), WallMS: wall}
+		Key: checkKey(c.Name, c.Run, p.tree, p.envs[i]), Output: verify.Cap(output)}
 	for j := range b.CheckResults {
 		if b.CheckResults[j].Name == c.Name {
 			b.CheckResults[j] = r
@@ -151,9 +137,6 @@ func (b *Attempt) decideReuse(p checkPoint, required []int) reuseDecision {
 		}
 		if ok {
 			d.reused[i] = r
-			if r.WallMS != nil {
-				b.mergePassTimes(map[string]int64{c.Name: *r.WallMS})
-			}
 			key := checkKey(c.Name, c.Run, p.tree, p.envs[i])
 			message := "baseline reused: " + c.Name + " " + key
 			b.Run.Event(map[string]any{"event": "check_reuse", "name": c.Name, "command": c.Run, "key": key, "tree": p.tree,

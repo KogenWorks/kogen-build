@@ -92,9 +92,7 @@ type Attempt struct {
 		tree string
 		key  func(string) string
 	}
-	baselineStop   map[string]any
-	lastPassTimes  map[string]int64
-	slowdownRunner func(command, dir string) (sys.Result, int64, error)
+	baselineStop map[string]any
 	// approved holds the approved bytes of every baseline file for the one restore of an
 	// attempt (BaselineRestored); it is not persisted. Whether the restore was used is
 	// State.RestoreUsed, which is.
@@ -915,7 +913,6 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 		b.LastPass = failed
 		return *failed, b.Track()
 	}
-	b.lastPassTimes = nil
 	in := b.verifyInput(b.Pass)
 	in.MaintainedModels = models
 	var pass verify.Pass
@@ -1046,12 +1043,5 @@ func (b *Attempt) verifyProgress(ctx context.Context, in verify.Input) (verify.P
 	stderr := b.s.Stderr
 	b.s.Stderr = verifyProgressWriter{Writer: stderr, b: b}
 	defer func() { b.s.Stderr = stderr }()
-	if in.Log != nil {
-		tl := &timingLogger{next: in.Log}
-		in.Log = tl
-		pass, err := verify.Verify(ctx, b.s, in)
-		b.mergePassTimes(tl.times())
-		return pass, err
-	}
 	return verify.Verify(ctx, b.s, in)
 }
