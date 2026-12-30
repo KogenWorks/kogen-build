@@ -35,4 +35,4 @@ Feature: Validate archives before adopting them
       | format  | test -z "$(gofmt -l .)"             |
       | compile | go build ./...                     |
       | vet     | go vet ./...                       |
-      | go-test | GOFLAGS=-trimpath go test ./...     |
+      | go-test | GOFLAGS=-trimpath go test -timeout 40m ./... |

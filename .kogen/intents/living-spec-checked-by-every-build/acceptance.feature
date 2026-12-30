@@ -62,7 +62,7 @@ Feature: Living specification checked by every Build
     And living-spec-checked-by-every-build: ".kogen/project.yaml" holds these lines indented by 4 spaces
       """
       - name: go-test
-        run: 'GOFLAGS=-trimpath go test ./...'
+        run: 'GOFLAGS=-trimpath go test -timeout 40m ./...'
       - name: spec
         run: 'sh spec/check.sh'
       """

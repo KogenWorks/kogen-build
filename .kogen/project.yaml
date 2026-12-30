@@ -12,7 +12,7 @@ commands:
     - name: vet
       run: 'go vet ./...'
     - name: go-test
-      run: 'GOFLAGS=-trimpath go test ./...'
+      run: 'GOFLAGS=-trimpath go test -timeout 40m ./...'
     - name: spec
       run: 'sh spec/check.sh'
   acceptance:

@@ -31,4 +31,4 @@ Feature: Verify preserved archives before resuming reconstruction
       | format  | test -z "$(gofmt -l .)"       |
       | compile | go build ./...               |
       | vet     | go vet ./...                 |
-      | go-test | GOFLAGS=-trimpath go test ./... |
+      | go-test | GOFLAGS=-trimpath go test -timeout 40m ./... |
