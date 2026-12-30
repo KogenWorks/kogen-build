@@ -3,9 +3,6 @@ package build
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -170,25 +167,13 @@ func TestLandedSummaryNamesNativeLineup(t *testing.T) {
 // and keeps the review repair and executor spend lines.
 func TestLandedSummaryNamesExternalLineup(t *testing.T) {
 	t.Parallel()
-	const key = "lineup-summary-test-key-not-real"
-	const route = "/lineup-summary-private/v1"
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != route+"/chat/completions" || r.Header.Get("Authorization") != "Bearer "+key {
-			http.Error(w, "unexpected fixture request", http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"id":"lineup-summary","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"type":"function","id":"write","function":{"name":"write_file","arguments":"{\"path\":\"app.txt\",\"content\":\"candidate\\n\"}"}},{"type":"function","id":"finish","function":{"name":"finish","arguments":"{\"summary\":\"done\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
-	}))
-	t.Cleanup(srv.Close)
 	e := newEnv(t)
-	e.setRole("build", "  build: {provider: openai-compatible, model: local-builder, effort: medium, base_url: "+srv.URL+route+"}\n")
+	e.setRole("build", "  build: {provider: chatgpt, model: local-builder, effort: medium}\n")
 	e.setRole("review", "  review: {executor: claude-code, model: claude-opus-5-5, effort: xhigh}\n")
 	e.run("git", "commit", "-qm", "mixed lineup")
 	e.approve()
 	e.credentials()
-	writeFile(t, filepath.Join(e.home, ".kogen", "credentials", "openai-compatible.json"),
-		jsonText(map[string]any{"provider": "openai-compatible", "api_key": key, "origin": srv.URL}), 0o600)
+	e.prov.then(landScript(e.prov)...)
 
 	f := newLineupExec(t)
 	f.review = func(_ int, root string, _ executor.Input, _ executor.Task) (executor.RoundResult, error) {
@@ -196,7 +181,7 @@ func TestLandedSummaryNamesExternalLineup(t *testing.T) {
 		return executor.RoundResult{Structured: verdictJSON("approve")}, nil
 	}
 	start := e.head()
-	a := e.build(withLineup(f), func(in *Input) { in.Client.HTTP = srv.Client() })
+	a := e.build(withLineup(f))
 	if a.exit != 0 || a.err != nil {
 		t.Fatalf("exit %d err %v\n%s", a.exit, a.err, a.shown())
 	}
@@ -204,7 +189,7 @@ func TestLandedSummaryNamesExternalLineup(t *testing.T) {
 		t.Fatalf("not exactly one commit:\n%s", a.out.String())
 	}
 	terminal := a.out.String() + a.errs.String()
-	for _, private := range []string{key, srv.URL, route} {
+	for _, private := range []string{"fake-access-token", e.prov.srv.URL} {
 		if strings.Contains(terminal, private) {
 			t.Fatalf("private value %q appeared in the terminal output:\n%s", private, terminal)
 		}
@@ -212,7 +197,7 @@ func TestLandedSummaryNamesExternalLineup(t *testing.T) {
 	lines := landedLines(a.out.String())
 	i := indexOfLinePrefix(lines, "landed ")
 	if i < 0 || len(lines) < i+8 ||
-		lines[i+1] != "  build model: openai-compatible/local-builder (medium)" ||
+		lines[i+1] != "  build model: chatgpt/local-builder (medium)" ||
 		lines[i+2] != "  review model: external claude-code/claude-opus-5-5 (xhigh)" ||
 		lines[i+3] != "  checks: acceptance 2/2, model not applicable" ||
 		lines[i+4] != "  review: approved" ||

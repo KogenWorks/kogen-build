@@ -326,7 +326,7 @@ func TestKReviewRetrySafetyBoundaries(t *testing.T) {
 		eq(t, "request ceiling", agent.InputBudgetBytes, 524288)
 		eq(t, "output reserve", agent.OutputReserveTokens, 131072)
 		eq(t, "api forcing needs a supporting route", provider.SupportsToolChoice(provider.Role{Provider: "anthropic", Model: "claude-sonnet-5-5"}), false)
-		eq(t, "compatible hosts force through Chat Completions tool_choice", provider.SupportsToolChoice(provider.Role{Provider: "openai-compatible", Model: "local"}), true)
+		eq(t, "chatgpt forces through Responses tool_choice", provider.SupportsToolChoice(provider.Role{Provider: "chatgpt", Model: "gpt-6.1-terra"}), true)
 	})
 }
 

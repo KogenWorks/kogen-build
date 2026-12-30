@@ -503,9 +503,9 @@ func TestToolsMeasureAgainstTheInputBudget(t *testing.T) {
 	if err != nil || got.RenderedBytes != len(enc) || !got.Fits || got.InputBudgetBytes > provider.DefaultInputBudgetBytes || got.InputBudgetBytes <= 0 {
 		t.Errorf("tools.Measure of a request body with its role = %+v, %v (%d bytes of JSON)", got, err, len(enc))
 	}
-	unknown, err := tools.Measure(map[string]any{"x": "y"}, provider.Role{Provider: "openai-compatible", Model: "no-such-model", BaseURL: "https://x.example.invalid/v1"})
+	unknown, err := tools.Measure(map[string]any{"x": "y"}, provider.Role{Provider: "chatgpt", Model: "no-such-model"})
 	if err != nil || unknown.InputBudgetBytes != provider.DefaultInputBudgetBytes || !unknown.Fits {
-		t.Errorf("tools.Measure with a role of an unknown family = %+v, %v", unknown, err)
+		t.Errorf("tools.Measure with a role of an unknown model = %+v, %v", unknown, err)
 	}
 }
 

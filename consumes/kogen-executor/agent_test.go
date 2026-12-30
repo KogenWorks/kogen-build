@@ -189,29 +189,3 @@ func TestAgentNameBudgetExpiry(t *testing.T) {
 		t.Errorf("agent.NameBudgetExpiry: a nil error must stay nil, got %#v", got)
 	}
 }
-
-func TestAgentWithOriginHint(t *testing.T) {
-	var _ func(*sys.Error) *sys.Error = agent.WithOriginHint
-	const relogin = "log in again for that origin with: kogen provider login openai-compatible"
-	refused := &sys.Error{Class: "provider", Reason: "refused", Detail: "the saved key belongs to https://a.example", Lines: []string{"first"}, Exit: 3}
-	got := agent.WithOriginHint(refused)
-	if got == refused || got.Class != "provider" || got.Reason != "refused" || got.Detail != refused.Detail || got.Exit != 3 || !slices.Equal(got.Lines, []string{"first", relogin}) {
-		t.Errorf("agent.WithOriginHint: the origin refusal must gain the relogin line after its own lines, got %#v", got)
-	}
-	if !slices.Equal(refused.Lines, []string{"first"}) {
-		t.Errorf("agent.WithOriginHint: must not change the error it is given, got lines %v", refused.Lines)
-	}
-	if again := agent.WithOriginHint(got); again != got {
-		t.Errorf("agent.WithOriginHint: an error that already names the command must be returned as it is")
-	}
-	for name, e := range map[string]*sys.Error{
-		"nil":            nil,
-		"another class":  {Class: "executor", Reason: "refused", Detail: "key belongs to x"},
-		"another reason": {Class: "provider", Reason: "unavailable", Detail: "key belongs to x"},
-		"another detail": {Class: "provider", Reason: "refused", Detail: "something else"},
-	} {
-		if got := agent.WithOriginHint(e); got != e {
-			t.Errorf("agent.WithOriginHint: %s must be returned unchanged, got %#v", name, got)
-		}
-	}
-}

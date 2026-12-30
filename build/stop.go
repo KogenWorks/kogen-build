@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/KogenAI/kogen-executor/agent"
 	"github.com/KogenAI/kogen-executor/core"
 	"github.com/KogenAI/kogen-loop/sys"
 	"github.com/KogenAI/kogen-verification/verify"
@@ -75,7 +74,7 @@ func (b *Attempt) stopError(e *sys.Error) *sys.Error {
 			Detail: "the conversation no longer fits " + b.Config.Models["build"].Model + "'s context; edits are left in place",
 		}
 	}
-	return agent.WithOriginHint(e)
+	return e
 }
 
 func (b *Attempt) stopped(e *sys.Error) (int, error) {

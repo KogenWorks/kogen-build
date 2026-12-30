@@ -205,7 +205,6 @@ it (the tests that assert it, and any that only arrange another assertion with i
 | `agent.NameBudgetExpiry` | TestAgentNameBudgetExpiry |
 | `agent.Prompt` | TestAgentPromptTestingRules |
 | `agent.TestingRules` | TestAgentPromptTestingRules |
-| `agent.WithOriginHint` | TestAgentWithOriginHint |
 | `core.Count` | TestCoreExecutorStateJSON, TestCoreExecutorUsagePlus, TestCoreTokens |
 | `core.DiagnosticText` | TestCoreDiagnosticText |
 | `core.Display` | TestCoreDisplay |

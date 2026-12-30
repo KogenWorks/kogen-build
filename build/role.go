@@ -9,7 +9,7 @@ import (
 
 // providerRole is a configured role as the provider needs it.
 func providerRole(r project.Role) provider.Role {
-	return provider.Role{Provider: r.Provider, Model: r.Model, Effort: r.Effort, BaseURL: r.BaseURL}
+	return provider.Role{Provider: r.Provider, Model: r.Model, Effort: r.Effort}
 }
 
 // responseTokens is what one response adds to the totals. Anthropic reports no reasoning
