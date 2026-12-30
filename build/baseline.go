@@ -21,17 +21,22 @@ import (
 
 // Check states of the before/after comparison.
 const (
-	checkPassed = "passed"
-	checkFailed = "failed"
-	checkNotRun = "not run"
+	checkPassed        = "passed"
+	checkFailed        = "failed"
+	checkFailedExcused = "failed (excused)"
+	checkNotRun        = "not run"
 )
 
 // checkState is one side of a check's comparison: whether it passed, failed or did not run,
 // and for a result its actual status and output.
 type checkState struct {
-	State  string `json:"state"`
-	Status *int   `json:"status,omitempty"`
-	Output string `json:"output,omitempty"`
+	State           string `json:"state"`
+	Status          *int   `json:"status,omitempty"`
+	Output          string `json:"output,omitempty"`
+	CandidateStatus *int   `json:"candidate_status,omitempty"`
+	CandidateRerun  *int   `json:"candidate_rerun_status,omitempty"`
+	BaseStatus      *int   `json:"base_status,omitempty"`
+	BaseSetupFailed bool   `json:"base_setup_failed,omitempty"`
 }
 
 // checkComparison is one configured check, before the Build changed anything and after the
@@ -236,7 +241,11 @@ func (b *Attempt) comparison() []checkComparison {
 			row.FailedBeforeAnyEdit = row.Before.State == checkFailed
 		}
 		if r, ok := passCheck(b.LastPass, c.Name); ok {
-			row.After = stateOf(r)
+			if u, excused := b.excusedCheck(c.Name, b.LastPass.N); excused {
+				row.After = excusedStateOf(u)
+			} else {
+				row.After = stateOf(r)
+			}
 		}
 		out = append(out, row)
 	}
@@ -257,7 +266,44 @@ func passCheck(p *verify.Pass, name string) (verify.CommandResult, bool) {
 	return verify.CommandResult{}, false
 }
 
+func (b *Attempt) excusedCheck(name string, passN int) (UnreliableCheck, bool) {
+	for i := len(b.UnreliableChecks) - 1; i >= 0; i-- {
+		u := b.UnreliableChecks[i]
+		if u.Name == name && u.Pass == passN {
+			return u, true
+		}
+	}
+	return UnreliableCheck{}, false
+}
+
+func excusedStateOf(u UnreliableCheck) checkState {
+	status := u.CandidateStatus
+	candStatus := u.CandidateStatus
+	candRerun := u.CandidateRerun
+	st := checkState{
+		State:           checkFailedExcused,
+		Status:          &status,
+		Output:          u.CandidateOutput,
+		CandidateStatus: &candStatus,
+		CandidateRerun:  &candRerun,
+		BaseSetupFailed: u.BaseSetupFailed,
+	}
+	if !u.BaseSetupFailed {
+		baseStatus := u.BaseStatus
+		st.BaseStatus = &baseStatus
+	}
+	return st
+}
+
 func (s checkState) String() string {
+	if s.State == checkFailedExcused && s.CandidateStatus != nil && s.CandidateRerun != nil {
+		base := "base=setup failed"
+		if !s.BaseSetupFailed && s.BaseStatus != nil {
+			base = fmt.Sprintf("base=%d", *s.BaseStatus)
+		}
+		return fmt.Sprintf("failed (excused; candidate=%d, candidate rerun=%d, %s)",
+			*s.CandidateStatus, *s.CandidateRerun, base)
+	}
 	if s.State == checkFailed && s.Status != nil {
 		return fmt.Sprintf("%s (status=%d)", s.State, *s.Status)
 	}
@@ -348,7 +394,11 @@ func (b *Attempt) reviewBaselineMessage(pass verify.Pass) []any {
 	for i, r := range b.CheckBaseline {
 		final := checkState{State: checkNotRun}
 		if fr, ok := passCheck(&pass, r.Name); ok {
-			final = stateOf(fr)
+			if u, excused := b.excusedCheck(r.Name, pass.N); excused {
+				final = excusedStateOf(u)
+			} else {
+				final = stateOf(fr)
+			}
 		}
 		lines = append(lines, fmt.Sprintf("%d. %s (%s): baseline %s → final %s", i+1, r.Name, r.Command, stateOf(r), final))
 		if st := stateOf(r); st.State == checkFailed {

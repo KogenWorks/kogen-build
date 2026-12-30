@@ -23,6 +23,8 @@ type UnreliableCheck struct {
 	CandidateStatus int    `json:"candidate_status"`
 	CandidateRerun  int    `json:"candidate_rerun_status"`
 	BaseStatus      int    `json:"base_status"`
+	BaseSetupFailed bool   `json:"base_setup_failed,omitempty"`
+	BaseSetupError  string `json:"base_setup_error,omitempty"`
 	CandidateOutput string `json:"candidate_output,omitempty"`
 	BaseOutput      string `json:"base_output,omitempty"`
 }
@@ -108,22 +110,30 @@ func (b *Attempt) evaluateUnreliable(ctx context.Context, passN int, failed veri
 	if err != nil {
 		return false, failed, err
 	}
-	baseRes, err := b.runCheckOnBase(ctx, failed.Command)
+	baseRes, baseSetupErr, err := b.runCheckOnBase(ctx, failed.Command)
 	if err != nil {
 		return false, failed, err
 	}
 	scope := intentScopeText(b.IntentText)
 	inScope := textNames(scope, failed.Name) || b.intentNamesFileOf(failed.Command+"\n"+failed.Output)
-	unreliable := candRerun.Status == 0 || (baseRes.Status != 0 && !inScope)
-	b.Run.Event(map[string]any{
+	unreliable := candRerun.Status == 0 || (baseSetupErr == nil && baseRes.Status != 0 && !inScope)
+	rerunEv := map[string]any{
 		"event":                  "unreliable_check_rerun",
 		"name":                   failed.Name,
 		"pass":                   passN,
 		"candidate_status":       failed.Status,
 		"candidate_rerun_status": candRerun.Status,
-		"base_status":            baseRes.Status,
 		"unreliable":             unreliable,
-	})
+	}
+	if baseSetupErr != nil {
+		rerunEv["base_setup_failed"] = true
+		rerunEv["base_setup_error"] = baseSetupErr.Detail
+		b.s.Puts(fmt.Sprintf("base rerun setup failed for check %s (%s): %s; base result not used",
+			failed.Name, failed.Command, baseSetupErr.Detail))
+	} else {
+		rerunEv["base_status"] = baseRes.Status
+	}
+	b.Run.Event(rerunEv)
 	if !unreliable {
 		return false, failed, nil
 	}
@@ -137,18 +147,28 @@ func (b *Attempt) evaluateUnreliable(ctx context.Context, passN int, failed veri
 		CandidateOutput: verify.Cap(failed.Output),
 		BaseOutput:      verify.Cap(baseRes.Output),
 	}
-	b.UnreliableChecks = append(b.UnreliableChecks, rec)
-	b.Run.Event(map[string]any{
+	ev := map[string]any{
 		"event":                  "unreliable_check",
 		"name":                   rec.Name,
 		"command":                rec.Command,
 		"pass":                   rec.Pass,
 		"candidate_status":       rec.CandidateStatus,
 		"candidate_rerun_status": rec.CandidateRerun,
-		"base_status":            rec.BaseStatus,
-	})
-	b.s.Puts(fmt.Sprintf("unreliable check %s (%s): candidate=%d, candidate rerun=%d, base=%d; continuing",
-		rec.Name, rec.Command, rec.CandidateStatus, rec.CandidateRerun, rec.BaseStatus))
+	}
+	if baseSetupErr != nil {
+		rec.BaseSetupFailed = true
+		rec.BaseSetupError = baseSetupErr.Detail
+		ev["base_setup_failed"] = true
+		ev["base_setup_error"] = rec.BaseSetupError
+		b.s.Puts(fmt.Sprintf("unreliable check %s (%s): candidate=%d, candidate rerun=%d, base=setup failed (%s); continuing",
+			rec.Name, rec.Command, rec.CandidateStatus, rec.CandidateRerun, rec.BaseSetupError))
+	} else {
+		ev["base_status"] = rec.BaseStatus
+		b.s.Puts(fmt.Sprintf("unreliable check %s (%s): candidate=%d, candidate rerun=%d, base=%d; continuing",
+			rec.Name, rec.Command, rec.CandidateStatus, rec.CandidateRerun, rec.BaseStatus))
+	}
+	b.UnreliableChecks = append(b.UnreliableChecks, rec)
+	b.Run.Event(ev)
 	out := failed.Output
 	if candRerun.Status == 0 {
 		out = verify.Cap(candRerun.Output)
@@ -163,32 +183,45 @@ func (b *Attempt) runCheckCommand(command, dir string) (sys.Result, error) {
 	return b.s.Run(command, dir, sys.Options{Env: toolEnv(b.deps.Tools), KillGroupOnExit: true})
 }
 
-func (b *Attempt) runCheckOnBase(ctx context.Context, command string) (res sys.Result, err error) {
+func (b *Attempt) runCheckOnBase(ctx context.Context, command string) (res sys.Result, baseSetupErr *sys.Error, err error) {
 	if command == ":" {
-		return sys.Result{}, nil
+		return sys.Result{}, nil, nil
 	}
 	dir, err := os.MkdirTemp("", "kogen-base-check-*")
 	if err != nil {
-		return sys.Result{}, err
+		return sys.Result{}, nil, err
 	}
 	defer func() {
 		err = errors.Join(err, os.RemoveAll(dir))
 	}()
 	archive := filepath.Join(dir, "base.tar")
 	if _, err := b.repo.OK("archive", "--format=tar", "--output="+archive, b.Start); err != nil {
-		return sys.Result{}, err
+		return sys.Result{}, nil, err
 	}
 	tree := filepath.Join(dir, "tree")
 	if err := os.Mkdir(tree, 0o700); err != nil {
-		return sys.Result{}, err
+		return sys.Result{}, nil, err
 	}
 	if err := extractTar(archive, tree); err != nil {
-		return sys.Result{}, err
+		return sys.Result{}, nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return sys.Result{}, err
+		return sys.Result{}, nil, err
 	}
-	return b.runCheckCommand(command, tree)
+	if len(b.Config.Setup) > 0 {
+		ready := &verify.Readiness{Root: b.Root, Repo: b.repo, Config: b.Config, Tools: b.deps.Tools}
+		if serr := ready.Setup(ctx, b.s, tree, false); serr != nil {
+			if se, ok := setupFailed(serr); ok {
+				return sys.Result{}, se, nil
+			}
+			return sys.Result{}, nil, serr
+		}
+		if err := ctx.Err(); err != nil {
+			return sys.Result{}, nil, err
+		}
+	}
+	res, err = b.runCheckCommand(command, tree)
+	return res, nil, err
 }
 
 func extractTar(archivePath, destDir string) (err error) {
