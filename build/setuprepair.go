@@ -3,11 +3,14 @@ package build
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/KogenAI/kogen-coordinator/project"
 	"github.com/KogenAI/kogen-loop/sys"
 	"github.com/KogenAI/kogen-verification/verify"
 )
@@ -58,10 +61,6 @@ func (b *Attempt) repairedSetup(ctx context.Context) (*verify.Pass, error) {
 		}
 		return nil, b.BaselineIntact()
 	}
-	var n, status int
-	if _, err := fmt.Sscanf(e.Detail, "Setup setup-%d failed (status=%d).", &n, &status); err != nil {
-		return nil, e
-	}
 	if err := b.BaselineIntact(); err != nil {
 		return nil, err
 	}
@@ -69,13 +68,61 @@ func (b *Attempt) repairedSetup(ctx context.Context) (*verify.Pass, error) {
 	if err != nil {
 		return nil, err
 	}
-	failed := verify.CommandResult{Name: fmt.Sprintf("setup-%d", n), Command: ready.Config.Setup[n-1], Status: status,
-		Output: strings.Join(e.Lines[:len(e.Lines)-2], "\n")}
 	b.Pass++
-	b.setupFailing = &failed
-	b.LastPass = &verify.Pass{N: b.Pass, Tree: tree, Clean: true, Model: verify.ModelNotRun,
-		Setup: []verify.CommandResult{failed}, Failing: []string{failed.Name}}
+	pass, err := b.failedSetupPass(b.Pass, tree, ready.Config, e)
+	if err != nil {
+		return nil, err
+	}
+	b.LastPass = pass
 	return b.LastPass, b.Track()
+}
+
+func (b *Attempt) cleanSetupPass(ctx context.Context, passN int) (*verify.Pass, error) {
+	if b.SetupRepair == "" {
+		return nil, nil
+	}
+	tree, err := snapshotTree(b.repo, b.Start, b.Excluded)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "kogen-clean-setup-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	scratch := filepath.Join(dir, "checkout")
+	if _, err := b.repo.MaterializeOnBase(b.Start, tree, scratch); err != nil {
+		return nil, err
+	}
+	ready := b.readiness()
+	ready.Config = b.verificationConfig()
+	err = ready.Setup(ctx, b.s, scratch, false)
+	e, ok := setupFailed(err)
+	if !ok {
+		if err != nil {
+			return nil, err
+		}
+		if err := verify.RequireTools(b.s, b.deps.Tools, scratch, ready.Config, true); err != nil {
+			return nil, err
+		}
+		return nil, b.BaselineIntact()
+	}
+	if err := b.BaselineIntact(); err != nil {
+		return nil, err
+	}
+	return b.failedSetupPass(passN, tree, ready.Config, e)
+}
+
+func (b *Attempt) failedSetupPass(passN int, tree string, cfg *project.Config, e *sys.Error) (*verify.Pass, error) {
+	var n, status int
+	if _, err := fmt.Sscanf(e.Detail, "Setup setup-%d failed (status=%d).", &n, &status); err != nil {
+		return nil, e
+	}
+	failed := verify.CommandResult{Name: fmt.Sprintf("setup-%d", n), Command: cfg.Setup[n-1], Status: status,
+		Output: strings.Join(e.Lines[:len(e.Lines)-2], "\n")}
+	b.setupFailing = &failed
+	return &verify.Pass{N: passN, Tree: tree, Clean: true, Model: verify.ModelNotRun,
+		Setup: []verify.CommandResult{failed}, Failing: []string{failed.Name}}, nil
 }
 
 func (b *Attempt) setupFeedback(stage string, pass verify.Pass) (string, error) {

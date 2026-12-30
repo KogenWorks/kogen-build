@@ -555,6 +555,11 @@ func (b *Attempt) verifyStage(ctx context.Context, stage stageDef) (verify.Pass,
 	if err := b.facts.update(b, "verifying", ""); err != nil {
 		return verify.Pass{}, err
 	}
+	if failed, err := b.cleanSetupPass(ctx, b.Pass); err != nil {
+		return verify.Pass{}, err
+	} else if failed != nil {
+		return *failed, b.Track()
+	}
 	in := b.verifyInput(b.Pass)
 	in.Stage = &verify.Stage{ID: stage.ID, Checks: stage.Checks}
 	pass, err := b.verifyProgress(ctx, in)

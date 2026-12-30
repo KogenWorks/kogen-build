@@ -900,6 +900,12 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	if err := b.facts.update(b, "verifying", ""); err != nil {
 		return verify.Pass{}, err
 	}
+	if failed, err := b.cleanSetupPass(ctx, b.Pass); err != nil {
+		return verify.Pass{}, err
+	} else if failed != nil {
+		b.LastPass = failed
+		return *failed, b.Track()
+	}
 	in := b.verifyInput(b.Pass)
 	in.MaintainedModels = models
 	var pass verify.Pass

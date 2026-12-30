@@ -189,3 +189,86 @@ func TestSetupRepairWhereTheCheckoutAndTheScratchTreeDisagree(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupRepairIgnoresGitIgnoredFiles(t *testing.T) {
+	t.Parallel()
+	const ignoredSetup = "test -f ignored.flag && grep -q candidate app.txt || { echo setup-missing-flag; exit 4; }"
+	t.Run("ignored file alone does not land", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{executor.Native, executor.ClaudeCode} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				e, trace := repairEnv(t, ignoredSetup, repairLine)
+				e.write(".gitignore", e.read(".gitignore")+"\nignored.flag\n")
+				e.run("git", "add", ".gitignore")
+				e.run("git", "commit", "-qm", "ignore flag")
+				e.approve()
+				var with []func(*Input)
+				if name == executor.Native {
+					e.prov.then(append([]handler{
+						e.prov.calls("write_file", map[string]any{"path": "ignored.flag", "content": "ok\n"}),
+						e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+					}, sayings(8)...)...)
+				} else {
+					e.setRole("build", "  build:\n    executor: "+name+"\n    model: claude-sonnet-5-5\n    effort: high\n")
+					e.run("git", "commit", "-qm", "build with "+name)
+					e.approve()
+					f := newFakeExecutor(t, func(n int, _ context.Context, root string, _ executor.Input) (executor.RoundResult, error) {
+						if n == 1 {
+							if err := os.WriteFile(filepath.Join(root, "ignored.flag"), []byte("ok\n"), 0o644); err != nil {
+								return executor.RoundResult{}, err
+							}
+							if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte("candidate\n"), 0o644); err != nil {
+								return executor.RoundResult{}, err
+							}
+						}
+						return executor.RoundResult{Ending: executor.EndFinish, Handle: executor.Handle{Executor: name, SessionID: "fake-session-1", Resume: executor.ResumeNone}}, nil
+					})
+					f.desc.Name = name
+					with = append(with, withExecutor(f, nil))
+				}
+				start := e.head()
+				a := e.build(with...)
+				ran, _ := os.ReadFile(trace)
+				eq(t, "exit", a.exit, 1)
+				contains(t, "stdout", a.out.String(), "candidate/setup_still_fails")
+				contains(t, "stdout", a.out.String(), "setup-missing-flag")
+				eq(t, "head", e.head(), start)
+				eq(t, "no check ran", strings.Contains(string(ran), "check"), false)
+			})
+		}
+	})
+	t.Run("committed repair after ignored file lands", func(t *testing.T) {
+		t.Parallel()
+		const repairableSetup = "test -f committed.flag || test -f ignored.flag || { echo setup-missing-flag; exit 4; }"
+		e, _ := repairEnv(t, repairableSetup, repairLine)
+		e.write(".gitignore", e.read(".gitignore")+"\nignored.flag\n")
+		e.run("git", "add", ".gitignore")
+		e.run("git", "commit", "-qm", "ignore flag")
+		e.approve()
+		e.prov.then(
+			e.prov.calls("write_file", map[string]any{"path": "ignored.flag", "content": "ok\n"}),
+			e.prov.calls("write_file", map[string]any{"path": "committed.flag", "content": "ok\n"}),
+		)
+		start := e.head()
+		a := e.build()
+		eq(t, "exit", a.exit, 0)
+		contains(t, "feedback", jsonText(e.prov.requests()[1]["input"]), "setup-missing-flag")
+		eq(t, "commits", e.gitOut("rev-list", "--count", start+"..HEAD"), "1")
+	})
+	t.Run("passing setup with ignored file behaves as before", func(t *testing.T) {
+		t.Parallel()
+		const seededSetup = "test -f ignored.flag || { echo setup-missing-flag; exit 4; }"
+		e, _ := repairEnv(t, seededSetup, "")
+		e.write(".gitignore", e.read(".gitignore")+"\nignored.flag\n")
+		e.run("git", "add", ".gitignore")
+		e.run("git", "commit", "-qm", "ignore flag")
+		e.write("ignored.flag", "ok\n")
+		e.approve()
+		e.prov.then(e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}))
+		start := e.head()
+		a := e.build()
+		eq(t, "exit", a.exit, 0)
+		eq(t, "commits", e.gitOut("rev-list", "--count", start+"..HEAD"), "1")
+	})
+}
