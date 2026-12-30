@@ -2,16 +2,20 @@ package build
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-loop/tools"
 )
 
 // retirementSentences recognizes only standalone affirmative authoring sentences, not code.
@@ -124,13 +128,119 @@ func historicalOwner(slugs []string, own, p string) string {
 	return ""
 }
 
+func (b *Attempt) historicalTracked() (map[string]bool, []string, error) {
+	listing, err := b.repo.OK("ls-tree", "-r", "--name-only", "-z", b.Start, "--", ".kogen/intents", "features/steps")
+	if err != nil {
+		return nil, nil, err
+	}
+	parts := strings.Split(listing, "\x00")
+	tracked := map[string]bool{}
+	for _, p := range parts {
+		if p != "" {
+			tracked[p] = true
+		}
+	}
+	return tracked, intentSlugs(parts), nil
+}
+
+func isHistoricalPrefix(rel string) bool {
+	return strings.HasPrefix(rel, ".kogen/intents/") || strings.HasPrefix(rel, "features/steps/")
+}
+
+func resolveExistingPath(p string) (string, error) {
+	var tail []string
+	cur := p
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func resolveWriteCandidates(root, raw string) []string {
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return nil
+	}
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			raw = home + raw[1:]
+		}
+	}
+	cleanRoot := filepath.Clean(root)
+	joined := raw
+	if !filepath.IsAbs(joined) {
+		joined = filepath.Join(cleanRoot, joined)
+	}
+	abs := filepath.Clean(joined)
+	var out []string
+	add := func(base, cand string) {
+		rel, err := filepath.Rel(base, cand)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			slash := filepath.ToSlash(rel)
+			if !slices.Contains(out, slash) {
+				out = append(out, slash)
+			}
+		}
+	}
+	add(cleanRoot, abs)
+	if resolvedRoot, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+		if resolvedAbs, err := resolveExistingPath(joined); err == nil {
+			add(resolvedRoot, resolvedAbs)
+		}
+	}
+	return out
+}
+
+func (b *Attempt) refuseHistoricalWrite(call tools.Call) (string, error) {
+	raw, ok := call.Args()["path"].(string)
+	if !ok || raw == "" {
+		return "", nil
+	}
+	candidates := resolveWriteCandidates(b.Root, raw)
+	check := false
+	for _, rel := range candidates {
+		if isHistoricalPrefix(rel) {
+			check = true
+			break
+		}
+	}
+	if !check {
+		return "", nil
+	}
+	tracked, slugs, err := b.historicalTracked()
+	if err != nil {
+		return "", err
+	}
+	for _, rel := range candidates {
+		owner := historicalOwner(slugs, b.Slug, rel)
+		if owner == "" || !tracked[rel] || b.allowsEdit(rel) {
+			continue
+		}
+		return "refused: " + rel + " belongs to earlier Intent " + owner + " and cannot be edited", nil
+	}
+	return "", nil
+}
+
 // historicalChanges compares the start and candidate trees, returning refused changes and actual retired deletions.
 func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string]string, error) {
 	changed, err := b.repo.Changed(b.Start, tree)
 	if err != nil || len(changed) == 0 {
 		return nil, nil, nil, err
 	}
-	listing, err := b.repo.OK("ls-tree", "-r", "--name-only", "-z", b.Start, "--", ".kogen/intents", "features/steps")
+	tracked, slugs, err := b.historicalTracked()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -138,16 +248,10 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	tracked, present := map[string]bool{}, map[string]bool{}
-	for _, p := range strings.Split(listing, "\x00") {
-		if p != "" {
-			tracked[p] = true
-		}
-	}
+	present := map[string]bool{}
 	for _, p := range strings.Split(candidate, "\x00") {
 		present[p] = true
 	}
-	slugs := intentSlugs(strings.Split(listing, "\x00"))
 	owners, files, scenarios := retirementSentences(b.IntentText)
 	if err := b.retiredScenarioFiles(tracked, scenarios, files); err != nil {
 		return nil, nil, nil, err

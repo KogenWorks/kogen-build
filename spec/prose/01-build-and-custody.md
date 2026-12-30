@@ -26,7 +26,7 @@ An approved request Intent (`Model: not applicable — the request is the whole 
 ## Protected baseline and historical-file custody (`@BLD-4`)
 
 - On a first shell edit to an approved baseline file, Build restores the approved bytes once and warns the builder; a second edit stops the Build as `candidate/baseline_changed` without committing.
-- Editing a tracked file owned by an earlier Intent stops commit as `candidate/history_changed` unless the Intent allows that edit.
+- Editing a tracked file owned by an earlier Intent through `write_file` or `replace_text` is refused at once, naming the owning Intent, while the Build continues; changing one by another means stops commit as `candidate/history_changed` unless the Intent allows that edit.
 - A standalone affirmative retirement sentence in the approved Intent (`This change retires <path>.`) permits deleting that retired file, while editing it remains refused as `candidate/history_changed`.
 
 ## Allowed protected edits (`@BLD-5`)

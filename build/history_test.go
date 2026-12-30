@@ -60,7 +60,7 @@ func TestHistoryEditInAnotherIntentFolderIsRefusedBeforeChecks(t *testing.T) {
 	start := e.head()
 	e.prov.then(e.prov.calls(
 		"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-		"write_file", map[string]any{"path": ".kogen/intents/other/acceptance.feature", "content": "Feature: edited\n"}))
+		"shell", map[string]any{"command": "printf 'Feature: edited\\n' > .kogen/intents/other/acceptance.feature"}))
 	a := e.build()
 	historyCandidateRefusal(t, a, ".kogen/intents/other/acceptance.feature")
 	historyCandidateNoCheckRan(t, marker)
@@ -74,7 +74,7 @@ func TestHistoryEditOfAnotherIntentsStepDriverIsRefusedBeforeReplay(t *testing.T
 	start := e.head()
 	e.prov.then(e.prov.calls(
 		"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-		"write_file", map[string]any{"path": "features/steps/other__driver/main.go", "content": "package main\n\nfunc main() {}\n"}))
+		"shell", map[string]any{"command": "printf 'package main\\n\\nfunc main() {}\\n' > features/steps/other__driver/main.go"}))
 	a := e.build()
 	historyCandidateRefusal(t, a, "features/steps/other__driver/main.go")
 	historyCandidateNoCheckRan(t, marker)

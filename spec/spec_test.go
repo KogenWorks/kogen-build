@@ -1136,13 +1136,13 @@ func makeBindings() []stepBinding {
 				}
 				fxEdit := setupHist(false)
 				hEdit0 := fxEdit.head()
-				fxEdit.prov.then(fxEdit.prov.calls("write_file", map[string]any{"path": histFile, "content": "// tampered\n"}))
+				fxEdit.prov.then(fxEdit.prov.calls("shell", map[string]any{"command": "printf '// tampered\\n' > " + histFile}))
 				e1, o1, _, _ := fxEdit.runBuild(specSlug)
 				w.checks["hist_edit"] = []any{e1, o1.Error, fxEdit.head() == hEdit0}
 
 				fxRetEdit := setupHist(true)
 				hRetEdit0 := fxRetEdit.head()
-				fxRetEdit.prov.then(fxRetEdit.prov.calls("write_file", map[string]any{"path": histFile, "content": "// edited retired\n"}))
+				fxRetEdit.prov.then(fxRetEdit.prov.calls("shell", map[string]any{"command": "printf '// edited retired\\n' > " + histFile}))
 				e2, o2, _, _ := fxRetEdit.runBuild(specSlug)
 				w.checks["hist_ret_edit"] = []any{e2, o2.Error, fxRetEdit.head() == hRetEdit0}
 

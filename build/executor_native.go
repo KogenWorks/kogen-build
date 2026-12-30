@@ -179,6 +179,16 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 				}
 				return loop.Handled{Handled: true, Output: out}, nil
 			}
+			if call.Name == "write_file" || call.Name == "replace_text" {
+				msg, err := b.refuseHistoricalWrite(call)
+				if err != nil {
+					return loop.Handled{}, err
+				}
+				if msg != "" {
+					return loop.Handled{Handled: true, Output: tools.Output{Text: msg}}, nil
+				}
+				return loop.Handled{}, nil
+			}
 			if call.Name != ReportBlockerTool {
 				return loop.Handled{}, nil
 			}
