@@ -63,7 +63,7 @@ Feature: Build lifecycle and custody
     Then Build stops as candidate/design_comparison_missing
 
   @BLD-9
-  Scenario: A proven commit lands with no builder request and only as the exact named tree
-    Given a fresh kogen-build repository with a request Intent naming a proven commit on origin
+  Scenario: A proven patch lands with no builder request and only as the exact named tree
+    Given a fresh kogen-build repository with a request Intent naming a proven patch file in the checkout
     When Build runs for the named tree and for a different tree
-    Then the named tree lands as one commit with no builder request while the other stops as candidate/proven_tree without a run
+    Then the named tree lands as one commit without the patch file and removes it with no builder request while the other stops as candidate/proven_tree without a run

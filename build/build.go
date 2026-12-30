@@ -238,7 +238,7 @@ func buildRun(ctx context.Context, s *sys.Session, in Input, out **Attempt) erro
 // cleanPaths is the Git rule of a Build (GIT-1): only this Intent's folder and acceptance
 // files, and other Intents' own folders, may be uncommitted; other Intents stay out of the
 // candidate and the commit (VER-10). It returns the folders to exclude.
-func cleanPaths(repo *git.Repo, intent *project.Intent, provided []string) ([]string, error) {
+func cleanPaths(repo *git.Repo, intent *project.Intent, provided []string, patchPath string) ([]string, error) {
 	changed, err := repo.ChangedPaths()
 	if err != nil {
 		return nil, err
@@ -251,7 +251,7 @@ func cleanPaths(repo *git.Repo, intent *project.Intent, provided []string) ([]st
 		}
 	}
 	for _, p := range changed {
-		if !slices.Contains(other, p) && !slices.Contains(intent.Acceptance, p) && !strings.HasPrefix(p, own) && !slices.Contains(provided, p) {
+		if !slices.Contains(other, p) && !slices.Contains(intent.Acceptance, p) && !strings.HasPrefix(p, own) && !slices.Contains(provided, p) && (patchPath == "" || p != patchPath) {
 			dirty = append(dirty, p)
 		}
 	}
@@ -268,6 +268,9 @@ func cleanPaths(repo *git.Repo, intent *project.Intent, provided []string) ([]st
 		if !slices.Contains(excluded, dir) {
 			excluded = append(excluded, dir)
 		}
+	}
+	if patchPath != "" && !slices.Contains(excluded, patchPath) {
+		excluded = append(excluded, patchPath)
 	}
 	return excluded, nil
 }
@@ -354,11 +357,19 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 		return sys.Fail("intent", "changed_since_approval",
 			slug+" declares protected edits that differ from the approved ones; review it again with kogen intent approve "+slug, 1)
 	}
+	proven, err := provenRequest(intent.Text)
+	if err != nil {
+		return err
+	}
 	provided, err := providedFiles(repo, slug)
 	if err != nil {
 		return err
 	}
-	excluded, err := cleanPaths(repo, intent, provided)
+	var patchPath string
+	if proven != nil && providedPath(proven.Patch) {
+		patchPath = proven.Patch
+	}
+	excluded, err := cleanPaths(repo, intent, provided, patchPath)
 	if err != nil {
 		return err
 	}
@@ -373,10 +384,6 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 		return sys.Fail("intent", "lint", err.Error(), 1)
 	}
 	plan := stageDefs(stages)
-	proven, err := provenRequest(intent.Text)
-	if err != nil {
-		return err
-	}
 	var ext *externalBuild
 	if proven == nil {
 		if ext, err = selectExecutor(in.Deps, cfg.Models["build"]); err != nil {
@@ -398,7 +405,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 		return err
 	}
 	if proven != nil {
-		if err := fetchProven(ctx, s, repo, start, proven); err != nil {
+		if err := checkProven(repo, start, proven); err != nil {
 			return err
 		}
 	}

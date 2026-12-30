@@ -3,7 +3,6 @@ package build
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,15 +18,11 @@ import (
 
 const provenFence = "```kogen-commit"
 
-var (
-	provenBranch = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-	provenTree   = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
-)
+var provenTree = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 type ProvenCommit struct {
-	Branch    string `json:"branch"`
+	Patch     string `json:"patch"`
 	Tree      string `json:"tree"`
-	Commit    string `json:"commit"`
 	Candidate string `json:"candidate,omitempty"`
 }
 
@@ -41,11 +36,11 @@ func provenRequest(intent string) (*ProvenCommit, error) {
 		return nil, nil
 	}
 	if at+2 < len(lines) && lines[at+2] == "```" {
-		if f := strings.Fields(lines[at+1]); len(f) == 2 && provenBranch.MatchString(f[0]) && provenTree.MatchString(f[1]) {
-			return &ProvenCommit{Branch: f[0], Tree: f[1]}, nil
+		if f := strings.Fields(lines[at+1]); len(f) == 2 && provenTree.MatchString(f[1]) {
+			return &ProvenCommit{Patch: f[0], Tree: f[1]}, nil
 		}
 	}
-	return nil, sys.Fail("intent", "proven_commit", "the kogen-commit block must hold one line, \"<branch> <root tree hash>\", and close with ```", 1)
+	return nil, sys.Fail("intent", "proven_commit", "the kogen-commit block must hold one line, \"<patch file> <root tree hash>\", and close with ```", 1)
 }
 
 func topLevelProvenFence(lines []string) int {
@@ -96,34 +91,58 @@ func buildRoleNamesFor(proven *ProvenCommit) []string {
 	return buildRoleNames
 }
 
-func fetchProven(ctx context.Context, s *sys.Session, repo *git.Repo, start string, p *ProvenCommit) error {
-	fetch := exec.CommandContext(ctx, "git", "fetch", "--quiet", "--no-tags", "origin", "refs/heads/"+p.Branch)
-	fetch.Dir = repo.Dir
-	env := s.Env
-	if env == nil {
-		env = os.Environ()
+func checkProven(repo *git.Repo, start string, p *ProvenCommit) error {
+	if !providedPath(p.Patch) {
+		return missingPatch(p.Patch)
 	}
-	fetch.Env = append(git.CleanEnv(env), "GIT_TERMINAL_PROMPT=0")
-	if out, err := fetch.CombinedOutput(); err != nil {
-		return sys.Fail("environment", "proven_fetch", "cannot fetch "+p.Branch+" from origin: "+strings.TrimSpace(string(out)), 3)
-	}
-	out, err := repo.OK("rev-list", "--parents", "--max-count=1", "FETCH_HEAD")
+	root, err := os.OpenRoot(repo.Dir)
 	if err != nil {
 		return err
 	}
-	ids := strings.Fields(out)
-	if len(ids) != 2 || ids[1] != start {
-		return sys.Fail("candidate", "proven_base", p.Branch+" is not one commit on "+start+"; rebase and prove it again", 1)
+	defer root.Close()
+	if !isRegularFile(root, p.Patch) {
+		return missingPatch(p.Patch)
 	}
-	tree, err := repo.Resolve(ids[0] + "^{tree}")
+	tree, err := appliedTree(repo, start, filepath.Join(repo.Dir, filepath.FromSlash(p.Patch)), p.Patch)
 	if err != nil {
 		return err
 	}
 	if tree != p.Tree {
-		return sys.Fail("candidate", "proven_tree", p.Branch+" holds tree "+tree+", not the named "+p.Tree, 1)
+		return sys.Fail("candidate", "proven_tree", p.Patch+" gives tree "+tree+", not the named "+p.Tree+"; update the tree hash in the kogen-commit block or regenerate the patch", 1)
 	}
-	p.Commit = ids[0]
 	return nil
+}
+
+func missingPatch(name string) error {
+	return sys.Fail("intent", "proven_patch", name+" is not a patch file in the checkout; name a patch file in the checkout in the kogen-commit block", 1)
+}
+
+func isRegularFile(root *os.Root, p string) bool {
+	parts := strings.Split(p, "/")
+	for n := range parts {
+		info, err := root.Lstat(strings.Join(parts[:n+1], "/"))
+		if err != nil || (n < len(parts)-1 && !info.IsDir()) || (n == len(parts)-1 && !info.Mode().IsRegular()) {
+			return false
+		}
+	}
+	return true
+}
+
+func appliedTree(repo *git.Repo, start, patchFile, patchName string) (string, error) {
+	index := sys.TmpPath("kogen-proven-index")
+	defer os.Remove(index)
+	env := []string{"GIT_INDEX_FILE=" + index}
+	if _, err := repo.OKEnv(env, "read-tree", start); err != nil {
+		return "", err
+	}
+	if _, err := repo.OKEnv(env, "apply", "--cached", "--whitespace=nowarn", patchFile); err != nil {
+		return "", sys.Fail("candidate", "proven_apply", "patch "+patchName+" does not apply to "+start+": "+err.Error()+"; regenerate the patch against HEAD", 1)
+	}
+	out, err := repo.OKEnv(env, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
 }
 
 func changedBetween(repo *git.Repo, from, to string, paths ...string) ([]string, error) {
@@ -139,18 +158,9 @@ func (b *Attempt) applyProven() error {
 		return err
 	}
 	p := b.Proven
-	patch, err := b.repo.OK("diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", b.Start, p.Commit)
-	if err != nil {
-		return err
-	}
-	if patch != "" {
-		file := filepath.Join(b.Run.Dir, "proven.patch")
-		if err := os.WriteFile(file, []byte(patch), 0o600); err != nil {
-			return err
-		}
-		if _, err := b.repo.OK("apply", "--whitespace=nowarn", file); err != nil {
-			return sys.Fail("candidate", "proven_tree", "the proven commit does not apply to the checkout: "+err.Error(), 1)
-		}
+	file := filepath.Join(b.Root, filepath.FromSlash(p.Patch))
+	if _, err := b.repo.OK("apply", "--whitespace=nowarn", file); err != nil {
+		return sys.Fail("candidate", "proven_apply", "patch "+p.Patch+" does not apply to the checkout: "+err.Error()+"; regenerate the patch against HEAD", 1)
 	}
 	if err := b.BaselineIntact(); err != nil {
 		return err
@@ -159,20 +169,20 @@ func (b *Attempt) applyProven() error {
 	if err != nil {
 		return err
 	}
-	differs, err := changedBetween(b.repo, candidate, p.Commit, ".", ":(exclude)"+filepath.ToSlash(project.IntentDir(b.Slug)))
+	differs, err := changedBetween(b.repo, candidate, p.Tree, ".", ":(exclude)"+filepath.ToSlash(project.IntentDir(b.Slug)))
 	if err != nil {
 		return err
 	}
 	if len(differs) > 0 {
-		return sys.Fail("candidate", "proven_tree", "the checkout does not hold the proven commit: "+strings.Join(differs[:min(20, len(differs))], ", "), 1)
+		return sys.Fail("candidate", "proven_tree", "the checkout does not hold the proven patch: "+strings.Join(differs[:min(20, len(differs))], ", "), 1)
 	}
 	p.Candidate = candidate
-	b.Run.Event(map[string]any{"event": "proven_commit", "branch": p.Branch, "commit": p.Commit, "tree": p.Tree})
+	b.Run.Event(map[string]any{"event": "proven_patch", "patch": p.Patch, "tree": p.Tree})
 	return nil
 }
 
 func (b *Attempt) landProven(ctx context.Context) error {
-	b.s.Puts("applying " + b.Proven.Branch + " " + short(b.Proven.Commit))
+	b.s.Puts("applying " + b.Proven.Patch + " " + short(b.Proven.Tree))
 	b.Phase = "building"
 	if err := b.applyProven(); err != nil {
 		return err
@@ -236,6 +246,6 @@ func (b *Attempt) provenMessages() []any {
 	if b.Proven == nil {
 		return nil
 	}
-	return []any{map[string]any{"role": "user", "content": "The candidate is commit " + b.Proven.Commit +
-		", applied unchanged, and only that exact tree can be committed. Do not edit any file: report a blocking defect as a changes verdict whose cannot_repair says the commit is fixed."}}
+	return []any{map[string]any{"role": "user", "content": "The candidate is proven patch " + b.Proven.Patch + " (tree " + b.Proven.Tree +
+		"), applied unchanged, and only that exact tree can be committed. Do not edit any file: report a blocking defect as a changes verdict whose cannot_repair says the patch is fixed."}}
 }

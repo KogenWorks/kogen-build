@@ -107,12 +107,26 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 			removalFailure = pathErr.Err
 		}
 	}
+	var patchRemovalFailure error
+	if b.Proven != nil {
+		patchPath := filepath.Join(b.Root, filepath.FromSlash(b.Proven.Patch))
+		if err := os.Remove(patchPath); err != nil && !os.IsNotExist(err) {
+			patchRemovalFailure = err
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				patchRemovalFailure = pathErr.Err
+			}
+		}
+	}
 	b.SetPhase(phaseLanded)
 	if err := b.Save(Continuation{Stage: StageLanded, Commit: commit, AlreadyPresent: alreadyPresent}); err != nil {
 		return false, err
 	}
 	if removalFailure != nil {
 		b.Run.Event(map[string]any{"event": "approval_removal_failed", "path": approvalPath, "error": removalFailure.Error()})
+	}
+	if patchRemovalFailure != nil {
+		b.Run.Event(map[string]any{"event": "patch_removal_failed", "path": b.Proven.Patch, "error": patchRemovalFailure.Error()})
 	}
 	var notes []map[string]any
 	for _, f := range review.Findings {
@@ -137,7 +151,7 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		b.s.Puts(fmt.Sprintf("landed %s %s (Build %s)", b.Slug, short(commit), b.Run.ID))
 		builder := roleIdentity(b.Config.Models["build"])
 		if b.Proven != nil {
-			builder = "none, proven commit " + short(b.Proven.Commit)
+			builder = "none, proven patch " + b.Proven.Patch
 		}
 		b.s.Puts("  build model: " + builder)
 		b.s.Puts("  review model: " + roleIdentity(b.Config.Models["review"]))
@@ -162,6 +176,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	}
 	if removalFailure != nil {
 		b.s.Puts(fmt.Sprintf("  note: could not remove the approval file %s: %s", approvalPath, removalFailure))
+	}
+	if patchRemovalFailure != nil {
+		b.s.Puts(fmt.Sprintf("  note: could not remove the patch file %s: %s", b.Proven.Patch, patchRemovalFailure))
 	}
 	if line := b.reviewRepairedLine(pass.Tree); line != "" {
 		b.s.Puts(line)

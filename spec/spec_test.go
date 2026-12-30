@@ -1056,7 +1056,7 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
-			re: regexp.MustCompile(`^a fresh kogen-build repository with a request Intent naming a proven commit on origin$`),
+			re: regexp.MustCompile(`^a fresh kogen-build repository with a request Intent naming a proven patch file in the checkout$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				w.checks = map[string]any{}
 			},
@@ -1068,23 +1068,24 @@ func makeBindings() []stepBinding {
 					fx := newBuildFixture(t)
 					fx.git("add", specSteps)
 					fx.git("commit", "-qm", "steps")
-					fx.git("remote", "add", "origin", fx.root)
-					fx.git("checkout", "-q", "-b", "lab/change")
+					start := fx.git("rev-parse", "HEAD")
 					writeFile(t, filepath.Join(fx.root, "app.txt"), "proven\n", 0o644)
-					fx.git("commit", "-q", "-am", "lab change")
-					tree := fx.git("rev-parse", "HEAD^{tree}")
-					fx.git("checkout", "-q", "main")
+					fx.git("add", "app.txt")
+					tree := fx.git("write-tree")
+					patch := fx.git("diff", "--binary", "--cached") + "\n"
+					fx.git("reset", "-q", "--hard", start)
+					writeFile(t, filepath.Join(fx.root, "change.patch"), patch, 0o644)
 					if wrong {
 						tree = strings.Repeat("0", len(tree))
 					}
-					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# Proven change\n\nSlug: "+specSlug+"\nModel: not applicable — the request is the whole contract\nAcceptance:\n- "+project.FeaturePath(specSlug)+"\n- "+specSteps+"\n\n## Request\n\n```kogen-commit\nlab/change "+tree+"\n```\n", 0o644)
+					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# Proven change\n\nSlug: "+specSlug+"\nModel: not applicable — the request is the whole contract\nAcceptance:\n- "+project.FeaturePath(specSlug)+"\n- "+specSteps+"\n\n## Request\n\n```kogen-commit\nchange.patch "+tree+"\n```\n", 0o644)
 					fx.approve(specSlug)
 					w.checks[name] = fx
 				}
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the named tree lands as one commit with no builder request while the other stops as candidate/proven_tree without a run$`),
+			re: regexp.MustCompile(`^the named tree lands as one commit without the patch file and removes it with no builder request while the other stops as candidate/proven_tree without a run$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				named, other := w.checks["named"].(*buildFixture), w.checks["other"].(*buildFixture)
 				exit, outcome, _, err := named.runBuild(specSlug)
@@ -1094,9 +1095,18 @@ func makeBindings() []stepBinding {
 				if got := named.git("show", "HEAD:app.txt"); got != "proven" || len(named.prov.rawRequests()) != 0 {
 					t.Fatalf("named landed %q after %d requests", got, len(named.prov.rawRequests()))
 				}
+				if files := named.git("ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(files, "change.patch") {
+					t.Fatalf("named committed change.patch: %s", files)
+				}
+				if _, err := os.Stat(filepath.Join(named.root, "change.patch")); !os.IsNotExist(err) {
+					t.Fatalf("named kept change.patch after landing: %v", err)
+				}
 				_, outcome, _, _ = other.runBuild(specSlug)
 				if outcome.Error == nil || outcome.Error.Reason != "proven_tree" || len(other.runIDs()) != 0 {
 					t.Fatalf("other: %+v", outcome.Error)
+				}
+				if _, err := os.Stat(filepath.Join(other.root, "change.patch")); err != nil {
+					t.Fatalf("other removed change.patch on refusal: %v", err)
 				}
 			},
 		},
