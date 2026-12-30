@@ -611,7 +611,7 @@ func (r *recovery) validate() error {
 	if err != nil {
 		return err
 	}
-	if err := require(sameConfig(cfg, b.Config) && slices.Equal(baseline, b.projectBaseline()), "protected baseline/configuration changed"); err != nil {
+	if err := require(sameConfig(cfg, b.Config) && slices.Equal(b.baselineWithoutScenarioArtifacts(baseline), b.projectBaseline()), "protected baseline/configuration changed"); err != nil {
 		return err
 	}
 	tree, err := snapshotTree(r.repo, b.Start, nil)

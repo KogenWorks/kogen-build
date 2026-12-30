@@ -956,22 +956,45 @@ func makeBindings() []stepBinding {
 			re: regexp.MustCompile(`^a fresh kogen-build repository with a request Intent without acceptance\.feature and an ordinary Intent repository$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				w.fx = newBuildFixture(t)
-				_ = os.Remove(filepath.Join(w.fx.root, project.FeaturePath(specSlug)))
+				featureRel := project.FeaturePath(specSlug)
+				greenPath := filepath.Join(w.fx.aux, "req-green.ndjson")
+				redPath := filepath.Join(w.fx.aux, "req-red.ndjson")
+				reqFeature := "# model: none — stateless file update\n" + specFeature
+				gText, err := buildNDJSON(featureRel, reqFeature, "PASSED")
+				if err != nil {
+					t.Fatal(err)
+				}
+				rText, err := buildNDJSON(featureRel, reqFeature, "FAILED")
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, greenPath, gText, 0o644)
+				writeFile(t, redPath, rText, 0o644)
+				acceptPath := filepath.Join(w.fx.aux, "req-accept.sh")
+				writeFile(t, acceptPath, "#!/bin/sh\nif grep -qx req-done app.txt; then cp '"+greenPath+"' \"$KOGEN_ACCEPTANCE_REPORT\"; exit 0; fi\ncp '"+redPath+"' \"$KOGEN_ACCEPTANCE_REPORT\"; exit 1\n", 0o555)
+				cfg, _ := project.LoadConfig(w.fx.root)
+				cfg.Acceptance.Run = acceptPath
+				writeFile(t, filepath.Join(w.fx.root, ".kogen/project.yaml"), project.RenderConfig(cfg), 0o644)
+				w.fx.git("add", ".kogen/project.yaml")
+				w.fx.git("commit", "-qm", "request accept script")
+				_ = os.Remove(filepath.Join(w.fx.root, featureRel))
 				_ = os.Remove(filepath.Join(w.fx.root, specSteps))
 				reqIntent := "# Short request\n\nSlug: " + specSlug + "\nModel: not applicable — the request is the whole contract\n\n## Request\nUpdate app.txt.\n"
 				writeFile(t, filepath.Join(w.fx.root, project.IntentMDPath(specSlug)), reqIntent, 0o644)
 				w.fx.approve(specSlug)
 
 				w.fx2 = newBuildFixture(t)
-				w.checks = map[string]any{}
+				w.checks = map[string]any{"reqFeature": reqFeature}
 			},
 		},
 		{
 			re: regexp.MustCompile(`^both Builds run their opening builder request$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
-				w.fx.prov.then(w.fx.prov.calls(
-					"write_file", map[string]any{"path": "app.txt", "content": "req-done\n"},
-				))
+				reqFeature := w.checks["reqFeature"].(string)
+				w.fx.prov.then(
+					w.fx.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "req-done\n"}),
+					w.fx.prov.calls("write_file", map[string]any{"path": project.FeaturePath(specSlug), "content": reqFeature}),
+				)
 				exit1, _, _, err1 := w.fx.runBuild(specSlug)
 				w.fx2.prov.then(w.fx2.prov.calls(
 					"write_file", map[string]any{"path": "app.txt", "content": "ord-done\n"},
@@ -989,7 +1012,7 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
-			re: regexp.MustCompile(`^the request Intent Build lands without acceptance\.feature, neither opening brief includes README, testing rules, or a file index, and only the ordinary Intent brief includes its acceptance feature$`),
+			re: regexp.MustCompile(`^the request Intent Build lands with builder-written acceptance\.feature, neither opening brief includes README, testing rules, or a file index, and only the ordinary Intent brief includes its acceptance feature$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				rReq := w.checks["req"].([]any)
 				rOrd := w.checks["ord"].([]any)
@@ -998,6 +1021,9 @@ func makeBindings() []stepBinding {
 				}
 				if got := w.fx.git("show", "HEAD:app.txt"); got != "req-done" {
 					t.Fatalf("request Intent did not land edit: %q", got)
+				}
+				if got := w.fx.git("show", "HEAD:"+project.FeaturePath(specSlug)); !strings.Contains(got, "Scenario:") {
+					t.Fatalf("request Intent did not land acceptance.feature: %q", got)
 				}
 				header := "# Near request\n\nSlug: " + specSlug + "\n"
 				model := "Model: not applicable — the request is the whole contract\n"
@@ -1040,6 +1066,8 @@ func makeBindings() []stepBinding {
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				for name, wrong := range map[string]bool{"named": false, "other": true} {
 					fx := newBuildFixture(t)
+					fx.git("add", specSteps)
+					fx.git("commit", "-qm", "steps")
 					fx.git("remote", "add", "origin", fx.root)
 					fx.git("checkout", "-q", "-b", "lab/change")
 					writeFile(t, filepath.Join(fx.root, "app.txt"), "proven\n", 0o644)
@@ -1049,9 +1077,7 @@ func makeBindings() []stepBinding {
 					if wrong {
 						tree = strings.Repeat("0", len(tree))
 					}
-					_ = os.Remove(filepath.Join(fx.root, project.FeaturePath(specSlug)))
-					_ = os.Remove(filepath.Join(fx.root, specSteps))
-					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# Proven change\n\nSlug: "+specSlug+"\nModel: not applicable — the request is the whole contract\n\n## Request\n\n```kogen-commit\nlab/change "+tree+"\n```\n", 0o644)
+					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# Proven change\n\nSlug: "+specSlug+"\nModel: not applicable — the request is the whole contract\nAcceptance:\n- "+project.FeaturePath(specSlug)+"\n- "+specSteps+"\n\n## Request\n\n```kogen-commit\nlab/change "+tree+"\n```\n", 0o644)
 					fx.approve(specSlug)
 					w.checks[name] = fx
 				}
@@ -2223,27 +2249,48 @@ func makeBindings() []stepBinding {
 			re: regexp.MustCompile(`^a kogen-build repository with an approved pure-removal Intent declaring a one-time proof$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				fx := newBuildFixture(t)
+				featureRel := project.FeaturePath(specSlug)
+				remFeature := "# model: none — pure file removal\n" + specFeature
+				greenPath := filepath.Join(fx.aux, "rem-green.ndjson")
+				redPath := filepath.Join(fx.aux, "rem-red.ndjson")
+				gText, err := buildNDJSON(featureRel, remFeature, "PASSED")
+				if err != nil {
+					t.Fatal(err)
+				}
+				rText, err := buildNDJSON(featureRel, remFeature, "FAILED")
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, greenPath, gText, 0o644)
+				writeFile(t, redPath, rText, 0o644)
+				acceptPath := filepath.Join(fx.aux, "rem-accept.sh")
+				writeFile(t, acceptPath, "#!/bin/sh\nif [ ! -e obsolete.txt ]; then cp '"+greenPath+"' \"$KOGEN_ACCEPTANCE_REPORT\"; exit 0; fi\ncp '"+redPath+"' \"$KOGEN_ACCEPTANCE_REPORT\"; exit 1\n", 0o555)
 				checkMarker := filepath.Join(fx.aux, "rem-check-ran")
 				cfg, _ := project.LoadConfig(fx.root)
+				cfg.Acceptance.Run = acceptPath
 				cfg.Checks = []project.Check{{Name: "ok", Run: "echo ran >> '" + checkMarker + "'"}}
 				writeFile(t, filepath.Join(fx.root, ".kogen/project.yaml"), project.RenderConfig(cfg), 0o644)
 				writeFile(t, filepath.Join(fx.root, "obsolete.txt"), "remove me\n", 0o644)
 				fx.git("add", ".kogen/project.yaml", "obsolete.txt")
 				fx.git("commit", "-qm", "add obsolete")
-				_ = os.Remove(filepath.Join(fx.root, project.FeaturePath(specSlug)))
+				_ = os.Remove(filepath.Join(fx.root, featureRel))
 				_ = os.Remove(filepath.Join(fx.root, specSteps))
 				intent := "# Remove obsolete\n\nSlug: " + specSlug + "\nModel: not applicable — pure removal\n\nAcceptance:\n\n## One-time proofs\n- obsolete-gone: `test ! -e obsolete.txt`\n"
 				writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), intent, 0o644)
 				fx.approve(specSlug)
 				w.fx = fx
-				w.checks = map[string]any{"check_marker": checkMarker, "head0": fx.head()}
+				w.checks = map[string]any{"check_marker": checkMarker, "head0": fx.head(), "remFeature": remFeature}
 			},
 		},
 		{
 			re: regexp.MustCompile(`^the proof command fails on the candidate, then passes after the builder removes the target file$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				remFeature := w.checks["remFeature"].(string)
 				w.fx.prov.then(
-					w.fx.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "still-there\n"}),
+					w.fx.prov.calls(
+						"write_file", map[string]any{"path": "app.txt", "content": "still-there\n"},
+						"write_file", map[string]any{"path": project.FeaturePath(specSlug), "content": remFeature},
+					),
 					w.fx.prov.calls("shell", map[string]any{"command": "rm obsolete.txt"}),
 				)
 				exit, outcome, _, err := w.fx.runBuild(specSlug)
@@ -2257,8 +2304,8 @@ func makeBindings() []stepBinding {
 				if r[0].(int) != 0 || r[1].(*sys.Error) != nil || r[2] != nil || r[3].(int) != 2 || w.fx.reviewer.calls != 1 || w.fx.head() == w.checks["head0"].(string) {
 					t.Fatalf("pure removal failed: %+v reviews=%d", r, w.fx.reviewer.calls)
 				}
-				if runs, err := os.ReadFile(w.checks["check_marker"].(string)); err != nil || strings.Count(string(runs), "ran") < 3 {
-					t.Fatalf("configured check did not run on the start commit and both passes of the pure removal: %q %v", runs, err)
+				if runs, err := os.ReadFile(w.checks["check_marker"].(string)); err != nil || strings.Count(string(runs), "ran") < 2 {
+					t.Fatalf("configured check did not run on the start commit and passing pass of the pure removal: %q %v", runs, err)
 				}
 				if _, err := os.Stat(filepath.Join(w.fx.root, "obsolete.txt")); !os.IsNotExist(err) {
 					t.Fatalf("obsolete.txt still present")

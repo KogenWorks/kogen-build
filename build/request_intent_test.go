@@ -56,8 +56,8 @@ func TestRequestIntentMarker(t *testing.T) {
 		t.Errorf("scenariolessRequest(request intent) = false, want true")
 	}
 	scenarios, ok := expectedScenarios(st)
-	if !ok || len(scenarios) != 0 {
-		t.Errorf("expectedScenarios(request intent) = (%v, %v), want ([], true)", scenarios, ok)
+	if ok || len(scenarios) != 0 {
+		t.Errorf("expectedScenarios(request intent) = (%v, %v), want (nil, false)", scenarios, ok)
 	}
 
 	nonEmptyAcc := strings.Replace(reqIntent, "Acceptance:\n", "Acceptance:\n- features/steps/other.js\n", 1)
@@ -295,17 +295,27 @@ func TestRequestIntentBuildWritesValidPackageFacts(t *testing.T) {
 	if err := os.Chmod(filepath.Join(e.root, "scripts/screen"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	feature := "# model: none — stateless file write\nFeature: Update app\n  Scenario: app.txt contains candidate\n    When I run the app\n    Then app.txt contains candidate\n"
+	passReport := e.writeReportFile("pass.ndjson", project.FeaturePath(testSlug), feature, "PASSED")
+	failReport := e.writeReportFile("fail.ndjson", project.FeaturePath(testSlug), feature, "FAILED")
 	cfg, err := project.LoadConfig(e.root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.Checks = []project.Check{{Name: "gate", Run: "test -f app.txt"}}
+	cfg.Acceptance.Run = `if [ "$(cat app.txt)" = "candidate" ]; then cp ` + passReport + ` "$KOGEN_ACCEPTANCE_REPORT"; exit 0; else cp ` + failReport + ` "$KOGEN_ACCEPTANCE_REPORT"; exit 1; fi`
 	e.write(".kogen/project.yaml", project.RenderConfig(cfg))
 	e.gitOut("add", "-A")
 	e.gitOut("commit", "-qm", "request intent fixture")
 	e.approve()
 
-	e.prov.then(landScript(e.prov)...)
+	f := e.prov
+	f.then(
+		f.calls(writeApp("candidate")...),
+		f.calls("write_file", map[string]any{"path": project.FeaturePath(testSlug), "content": feature}),
+		f.calls("finish", map[string]any{"summary": "done"}),
+		submit(f, "approve"),
+	)
 	a := e.build()
 	if a.exit != 0 || a.err != nil {
 		t.Fatalf("build failed: exit=%d err=%v\n%s", a.exit, a.err, a.shown())
@@ -332,7 +342,7 @@ func TestRequestIntentBuildWritesValidPackageFacts(t *testing.T) {
 		t.Fatalf("len(opening blocks) = %d, want 1", len(blocks))
 	}
 	body := blocks[0].(map[string]any)["text"].(string)
-	for _, want := range []string{"````markdown\n", "# Configured commands", "gate: test -f app.txt", "# Protected paths (never edit)", "# Working rules"} {
+	for _, want := range []string{"````markdown\n", "# Scenarios and model to write", "# Configured commands", "gate: test -f app.txt", "# Protected paths (never edit)", "# Working rules"} {
 		contains(t, "opening brief", body, want)
 	}
 	for _, forbidden := range []string{"# Project instructions (README.md)", "# Testing rules", "Source provenance:", "# Acceptance feature", "# Files", "scripts/screen"} {

@@ -18,7 +18,7 @@ Feature: Build lifecycle and custody
   Scenario: Every Build gets the short brief, with the acceptance feature only for an Intent that has one
     Given a fresh kogen-build repository with a request Intent without acceptance.feature and an ordinary Intent repository
     When both Builds run their opening builder request
-    Then the request Intent Build lands without acceptance.feature, neither opening brief includes README, testing rules, or a file index, and only the ordinary Intent brief includes its acceptance feature
+    Then the request Intent Build lands with builder-written acceptance.feature, neither opening brief includes README, testing rules, or a file index, and only the ordinary Intent brief includes its acceptance feature
 
   @BLD-4
   Scenario: Baseline protection auto-restores once then stops, and historical files refuse edits while allowing declared retirement deletion

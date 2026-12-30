@@ -109,27 +109,22 @@ func (s *State) scenariolessRequest() bool {
 	return err == nil && len(intent.Acceptance) == 0
 }
 
-// expectedScenarios parses the Intent's feature for the completeness check of a green pass.
 func expectedScenarios(s *State) ([]project.Scenario, bool) {
 	feature, err := readFile(s.Root, project.FeaturePath(s.Slug))
 	if err != nil {
-		if s.pureRemoval() || s.scenariolessRequest() {
-			return []project.Scenario{}, true
-		}
 		return nil, false
 	}
 	expected, err := project.ParseGherkin(string(feature))
 	return expected, err == nil
 }
 
-// stateComplete is whether a recorded green pass proves every required gate (VER-7): the
-// whole configured suite, or — when the repository opted in to check applicability — exactly
-// the checks the approved policy requires for the pass's own base and tree, recomputed from
-// the policy and Git rather than trusted from a count, a log message or a stored skip claim.
 func stateComplete(s *State, p *verify.Pass, model *project.ModelSpec) bool {
 	expected, ok := expectedScenarios(s)
-	if !ok {
+	if !ok || len(expected) == 0 {
 		return false
+	}
+	if spec := s.effectiveModel(model); spec != nil {
+		model = spec
 	}
 	base, ok := withoutProofs(p, oneTimeProofs(s.IntentText))
 	if !ok {

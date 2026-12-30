@@ -37,4 +37,4 @@ When HEAD advanced cleanly on a branch (not detached HEAD) after a `StageCommitF
 
 ## Pure-removal Intent with one-time proofs (`@RES-7`)
 
-An approved non-request Intent with no `acceptance.feature`, an empty `Acceptance:` list, and a `- <name>: \`<command>\`` bullet under `## One-time proofs` verifies through its configured checks and one-time proof: a failing proof keeps verification red and blocks landing, and a passing proof allows review and commit.
+An approved non-request Intent with an empty `Acceptance:` list and a `- <name>: \`<command>\`` bullet under `## One-time proofs` verifies through its configured checks and one-time proof, and still must end with a scenario in `acceptance.feature`: a failing proof keeps verification red and blocks landing, no scenario refuses to commit with `no scenario`, and a passing proof with a scenario allows review and commit.

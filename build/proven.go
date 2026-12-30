@@ -177,6 +177,9 @@ func (b *Attempt) landProven(ctx context.Context) error {
 	if err := b.applyProven(); err != nil {
 		return err
 	}
+	if err := b.requireScenariosPresent(); err != nil {
+		return err
+	}
 	if err := b.Track(); err != nil {
 		return err
 	}

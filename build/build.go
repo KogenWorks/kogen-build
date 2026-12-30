@@ -637,7 +637,7 @@ func (b *Attempt) baselineDiff() (all, changed, added []string, err error) {
 		}
 	}
 	for _, p := range now {
-		if !slices.Contains(b.Baseline, p) && !b.allowsEdit(p) {
+		if !slices.Contains(b.Baseline, p) && !b.allowsEdit(p) && !b.allowsScenarioArtifact(p) {
 			added = append(added, p)
 		}
 	}
@@ -903,8 +903,12 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	in := b.verifyInput(b.Pass)
 	in.MaintainedModels = models
 	var pass verify.Pass
+	noScenario := false
+	if count, scErr := scenarioCount(b.Root, b.Slug); scErr != nil || count == 0 {
+		noScenario = true
+	}
 	switch {
-	case b.pureRemoval():
+	case noScenario:
 		pass, err = b.verifyPureRemoval(ctx, in)
 	case len(b.AllowedProtected) > 0:
 		pass, err = b.verifyProgress(ctx, in)
@@ -913,6 +917,9 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	}
 	if err != nil {
 		return verify.Pass{}, err
+	}
+	if noScenario {
+		b.checkNoScenario(&pass)
 	}
 	if pass.Tree != "" {
 		if err := b.historyIntact(pass.Tree); err != nil {
@@ -926,6 +933,14 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 		}
 		if err := b.runProofs(ctx, &pass); err != nil {
 			return verify.Pass{}, err
+		}
+		if err := b.checkBuilderModel(ctx, &pass); err != nil {
+			return verify.Pass{}, err
+		}
+		if !noScenario {
+			if err := b.checkBaseScenarios(ctx, &pass); err != nil {
+				return verify.Pass{}, err
+			}
 		}
 	}
 	if err := b.checkUnreliable(ctx, &pass); err != nil {
@@ -949,7 +964,7 @@ func (b *Attempt) verifyInput(n int) verify.Input {
 		Root: b.Root, Repo: b.repo, Config: b.Config, Intent: b.intent, Start: b.Start, Excluded: b.Excluded,
 		N: n, RunDir: b.Run.Dir, Tools: b.deps.Tools, Log: b.Run, Intact: b.BaselineIntact,
 		Dependencies:     b.preFailingLast(),
-		Scenarioless:     b.scenariolessRequest(),
+		Scenarioless:     false,
 		AllowedProtected: b.AllowedProtected,
 	}
 }

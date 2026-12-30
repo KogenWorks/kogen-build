@@ -39,6 +39,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		return false, err
 	}
 	pass, review := ap.Pass, ap.Review
+	if err := b.requireScenarios(pass); err != nil {
+		return false, err
+	}
 	tree, err := snapshotTree(b.repo, b.Start, b.Excluded)
 	if err != nil {
 		return false, err
@@ -143,6 +146,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		b.s.Puts("  retired " + owners[p] + ": " + p)
 	}
 	b.s.Puts("  checks: " + pass.ChecksLine())
+	if line := b.scenarioProofLine(); line != "" {
+		b.s.Puts(line)
+	}
 	for _, line := range b.comparisonLines() {
 		b.s.Puts(line)
 	}

@@ -180,8 +180,9 @@ type State struct {
 	// ReplayEvidence is the retained replay evidence directory (relative to the checkout, under
 	// .kogen/local) of the latest verified candidate of an enrolled Intent, and ReplayManifest the
 	// SHA-256 of its manifest. A commit lands only on evidence that still matches this digest.
-	ReplayEvidence string `json:"replay_evidence,omitempty"`
-	ReplayManifest string `json:"replay_manifest,omitempty"`
+	ReplayEvidence string         `json:"replay_evidence,omitempty"`
+	ReplayManifest string         `json:"replay_manifest,omitempty"`
+	ScenarioProof  *ScenarioProof `json:"scenario_proof,omitempty"`
 }
 
 // ReviewRetry belongs to one exact green candidate tree. Automatic is true once an automatic

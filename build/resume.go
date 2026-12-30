@@ -275,7 +275,7 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 		if err != nil {
 			return err
 		}
-		if !sameConfig(cfg, b.Config) || !slices.Equal(baseline, b.projectBaseline()) {
+		if !sameConfig(cfg, b.Config) || !slices.Equal(b.baselineWithoutScenarioArtifacts(baseline), b.projectBaseline()) {
 			return refuse(id, "baseline/configuration changed", "")
 		}
 	}

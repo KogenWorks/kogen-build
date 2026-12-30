@@ -116,6 +116,27 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			acceptance = strings.TrimRight(acceptance, "\n") + "\n"
 		}
 	}
+	if b.builderWritesScenarios() && featureAbsent(b.Root, b.Slug) {
+		featurePath := project.FeaturePath(b.Slug)
+		modelPath := project.ModelPath(b.Slug)
+		stepsHint := ""
+		if b.Config.Acceptance != nil && b.Config.Acceptance.StepsDir != "" {
+			stepsHint = " and step files under " + b.Config.Acceptance.StepsDir
+		}
+		acceptanceRun := ""
+		if b.Config.Acceptance != nil {
+			acceptanceRun = b.Config.Acceptance.Run
+		}
+		feature = "# Scenarios and model to write\n\n" +
+			"Write " + featurePath + stepsHint + " with a Gherkin Scenario for each numbered Acceptance line in the request (name any line that cannot be run in a # comment with the reason).\n" +
+			"Drive the product the way its user does and check what it does; do not search source text, call existing tests by name, or fail on the starting code only because a new internal name does not exist yet.\n" +
+			"At least one scenario must fail on the starting code (for a removal, prove the removed thing is gone). If the request says behaviour must not change, quote that sentence verbatim in a # comment in " + featurePath + ".\n" +
+			"If the request has state, order or concurrency, also write " + modelPath + " with '// invariant: <name>'. Otherwise add a '# model: none — <reason>' comment line in " + featurePath + ".\n" +
+			"Do not edit " + project.IntentMDPath(b.Slug) + ".\n\n"
+		if acceptanceRun != "" {
+			acceptance = "acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n"
+		}
+	}
 	fence := markdownFence(b.intent.Text)
 	intentBody := b.intent.Text
 	if !strings.HasSuffix(intentBody, "\n") {

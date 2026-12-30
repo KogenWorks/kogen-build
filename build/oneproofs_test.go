@@ -219,13 +219,29 @@ func TestPureRemovalReviewReadsTheCheckout(t *testing.T) {
 	}
 	e.write(project.IntentMDPath(testSlug), "# Remove gone file\n\nSlug: fixture\nModel: not applicable — pure removal\nAcceptance:\n\nRemove gone.txt.\n\n"+
 		"## One-time proofs\n- gone file is absent: `test ! -e gone.txt`\n\n## Tests\n- none: pure removal\n\n## Source comparison\n- addressed: remove gone.txt\n\n## Feasibility\n- none\n")
+	feature := "# model: none — pure file removal\nFeature: Remove gone file\n  Scenario: gone.txt is removed\n    When I check gone.txt\n    Then gone.txt does not exist\n"
+	passReport := e.writeReportFile("pass.ndjson", project.FeaturePath(testSlug), feature, "PASSED")
+	failReport := e.writeReportFile("fail.ndjson", project.FeaturePath(testSlug), feature, "FAILED")
+	cfg, err := project.LoadConfig(e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Acceptance.Run = `if [ ! -e gone.txt ]; then cp ` + passReport + ` "$KOGEN_ACCEPTANCE_REPORT"; exit 0; else cp ` + failReport + ` "$KOGEN_ACCEPTANCE_REPORT"; exit 1; fi`
+	e.write(".kogen/project.yaml", project.RenderConfig(cfg))
+	e.gitOut("add", ".kogen/project.yaml")
+	e.gitOut("commit", "-qm", "acceptance for removal")
 	e.approve()
 
 	var calls []string
 	observed := delegate{reviewer: checkoutReviewer{t: t, root: e.root, calls: &calls}}
 	f := e.prov
-	f.then(f.calls("shell", map[string]any{"command": "rm gone.txt"}), f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
-		submit(f, "changes", finding("blocking", "Original unresolved requirement")))
+	f.then(
+		f.calls("shell", map[string]any{"command": "rm gone.txt"}),
+		f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
+		f.calls("write_file", map[string]any{"path": project.FeaturePath(testSlug), "content": feature}),
+		f.calls("finish", map[string]any{"summary": "removed"}),
+		submit(f, "changes", finding("blocking", "Original unresolved requirement")),
+	)
 	first := e.build(func(in *Input) { in.Reviewer = observed })
 	contains(t, "first Build output", first.shown(), "candidate/review_blocked:")
 	contains(t, "first Build output", first.shown(), "app.txt:1: Original unresolved requirement")
@@ -241,7 +257,7 @@ func TestPureRemovalReviewReadsTheCheckout(t *testing.T) {
 		t.Errorf("reviewer calls: got %v, want %v", calls, want)
 	}
 	eq(t, "committed app.txt", e.gitOut("show", "HEAD:app.txt"), "repaired")
-	if _, err := os.Lstat(filepath.Join(e.root, project.FeaturePath(testSlug))); !os.IsNotExist(err) {
-		t.Errorf("acceptance.feature in the checkout after the Build: got %v, want it absent", err)
+	if _, err := os.Lstat(filepath.Join(e.root, project.FeaturePath(testSlug))); err != nil {
+		t.Errorf("acceptance.feature in the checkout after the Build: got %v, want it present", err)
 	}
 }

@@ -14,6 +14,10 @@ const provenBinary = "\x89PNG\x00\x01\n"
 
 func (e *env) labBranch(change func()) string {
 	e.t.Helper()
+	if _, err := os.Stat(filepath.Join(e.root, stepsFile)); err == nil {
+		e.run("git", "add", stepsFile)
+		e.run("git", "commit", "-qm", "steps")
+	}
 	e.run("git", "remote", "add", "origin", e.root)
 	e.run("git", "checkout", "-q", "-b", "lab/change")
 	change()
@@ -26,12 +30,7 @@ func (e *env) labBranch(change func()) string {
 
 func (e *env) provenIntent(tree string, prose ...string) {
 	e.t.Helper()
-	for _, p := range []string{project.FeaturePath(testSlug), stepsFile} {
-		if err := os.RemoveAll(filepath.Join(e.root, p)); err != nil {
-			e.t.Fatal(err)
-		}
-	}
-	e.write(project.IntentMDPath(testSlug), "# Preserve the fixture\n\nModel: not applicable — the request is the whole contract\n\n## Request\n\nApply the change.\n\n"+strings.Join(prose, "\n")+"\n\n"+
+	e.write(project.IntentMDPath(testSlug), "# Preserve the fixture\n\nModel: not applicable — the request is the whole contract\nAcceptance:\n- "+project.FeaturePath(testSlug)+"\n- "+stepsFile+"\n\n## Request\n\nApply the change.\n\n"+strings.Join(prose, "\n")+"\n\n"+
 		"```kogen-commit\nlab/change "+tree+"\n```\n")
 	e.approve()
 }
@@ -258,4 +257,21 @@ func TestAReviewRepairCannotChangeAProvenCommit(t *testing.T) {
 	start := e.head()
 	a := e.reviewed()
 	e.refused(a, "candidate/proven_changed", start)
+}
+
+func TestAProvenCommitWithNoScenarioIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	for _, p := range []string{project.FeaturePath(testSlug), stepsFile} {
+		if err := os.RemoveAll(filepath.Join(e.root, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree := e.labBranch(e.change)
+	e.write(project.IntentMDPath(testSlug), "# Preserve the fixture\n\nModel: not applicable — the request is the whole contract\nAcceptance:\n\n## Request\n\nApply the change.\n\n"+
+		"```kogen-commit\nlab/change "+tree+"\n```\n")
+	e.approve()
+	start := e.head()
+	a := e.reviewed()
+	e.refused(a, "no scenario", start)
 }
