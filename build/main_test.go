@@ -242,6 +242,9 @@ func setupPrivate(private string) error {
 			return err
 		}
 	}
+	if err := writeErlStub(bin, systemPath); err != nil {
+		return err
+	}
 	os.Setenv("PATH", bin+string(os.PathListSeparator)+systemPath)
 
 	dir := filepath.Join(private, "accept")
@@ -296,6 +299,23 @@ func wrapperTargets() map[string]string {
 func writeWrapper(dir, name, target string) error {
 	quoted := "'" + strings.ReplaceAll(target, "'", `'\''`) + "'"
 	return os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexec "+quoted+" \"$@\"\n"), 0o700)
+}
+
+func pathHasTool(path, name string) bool {
+	for _, dir := range filepath.SplitList(path) {
+		p := filepath.Join(dir, name)
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func writeErlStub(bin, path string) error {
+	if !pathHasTool(path, "erl") {
+		return nil
+	}
+	return os.WriteFile(filepath.Join(bin, "erl"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 }
 
 // isScript reports whether the file at path is an interpreter script rather than a binary.
