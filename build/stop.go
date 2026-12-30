@@ -125,6 +125,15 @@ func (b *Attempt) details(reason string, report bool, providerFailure map[string
 	if err != nil {
 		return err
 	}
+	if len(b.privateBadNames) > 0 {
+		filtered := edited[:0]
+		for _, p := range edited {
+			if !b.privateBadNames[p] {
+				filtered = append(filtered, p)
+			}
+		}
+		edited = filtered
+	}
 	if report {
 		if len(notRun) > 0 {
 			b.s.Puts("  " + verify.NotRunNotice(notRun))

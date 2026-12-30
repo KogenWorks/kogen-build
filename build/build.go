@@ -61,6 +61,7 @@ type Attempt struct {
 	activeRebase     bool     // a moved active base must not restart builder work
 	callerIndexMoved bool     // a caller commit through this checkout moved the index during a round
 	roundIndex       string
+	privateBadNames  map[string]bool
 	repo             *git.Repo
 	cache            *provider.Cache
 	facts            *localFacts

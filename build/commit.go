@@ -76,6 +76,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		if err := b.checkReplayEvidence(ctx, pass.Tree); err != nil {
 			return false, err
 		}
+		if err := b.checkPrivateInfo(pass.Tree); err != nil {
+			return false, err
+		}
 		if err := b.Save(Continuation{Stage: StageCommit, Tree: pass.Tree}); err != nil {
 			return false, err
 		}
