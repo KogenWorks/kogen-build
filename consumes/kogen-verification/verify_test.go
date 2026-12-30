@@ -246,7 +246,7 @@ func TestVerifyFailedCheck(t *testing.T) {
 
 	fb := pass.Feedback(p.cfg.Acceptance.Run, "")
 	var tail []string
-	for i := 21; i <= 80; i++ {
+	for i := 1; i <= 80; i++ {
 		tail = append(tail, "  vet line "+itoa(i))
 	}
 	want := "Verification pass 1 is not green. Fix the implementation (the approved acceptance files cannot change), then call finish again.\n" +
