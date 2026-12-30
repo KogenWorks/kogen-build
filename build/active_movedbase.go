@@ -59,6 +59,7 @@ func (b *Attempt) rebaseActive() error {
 	}
 	b.LastPass = nil
 	b.CheckResults = nil
+	b.CheckBaselineTimes = nil
 	b.freshCorrection = true
 	b.activeRebase = true
 	b.Run.Event(map[string]any{"event": "moved_base", "old_start": old, "destination": dest, "rebased_tree": rebased})

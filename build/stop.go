@@ -59,6 +59,9 @@ func (b *Attempt) result(outcome string, extra map[string]any) map[string]any {
 	if len(b.UnreliableChecks) > 0 {
 		m["unreliable_checks"] = b.UnreliableChecks
 	}
+	if len(b.CheckTimings) > 0 {
+		m["check_timings"] = b.CheckTimings
+	}
 	if proofs := b.oneTimeProofRecords(); len(proofs) > 0 {
 		m["one_time_proofs"] = proofs
 	}
@@ -139,6 +142,9 @@ func (b *Attempt) details(reason string, report bool, providerFailure map[string
 			b.s.Puts(line)
 		}
 		for _, line := range b.comparisonLines() {
+			b.s.Puts(line)
+		}
+		for _, line := range b.timingLines() {
 			b.s.Puts(line)
 		}
 		if len(edited) > 0 {

@@ -112,6 +112,7 @@ func (b *Attempt) verifyPureRemoval(ctx context.Context, in verify.Input) (verif
 	if err != nil {
 		return pass, err
 	}
+	b.renamePassTimes(checks)
 	return pureRemovalPass(pass, checks), nil
 }
 
