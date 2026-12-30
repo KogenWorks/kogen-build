@@ -18,7 +18,7 @@ func TestAllowedHistoryEditAndRetirementNeedNoProtectPattern(t *testing.T) {
 		name, command, refusal string
 		land                   bool
 	}{
-		{"edit and retire", "printf 'Feature: edited\\n' > " + feature + "; rm " + third, "", true},
+		{"edit and retire", "printf 'Feature: edited\\n' > " + feature + "; rm " + third, "history_changed", false},
 		{"unlisted edit", "printf 'Feature: edited\\n' > " + feature + "; rm " + third + "; echo changed >> " + driver, "history_changed", false},
 		{"unretired deletion in the allowed Intent", "printf 'Feature: edited\\n' > " + feature + "; rm " + steps, "history_changed", false},
 		{"deletion of the allowed file", "rm " + feature + " " + third, "history_changed", false},
@@ -44,9 +44,9 @@ func TestAllowedHistoryEditAndRetirementNeedNoProtectPattern(t *testing.T) {
 					t.Fatalf("got %d %s want candidate/%s before review without commit", r.exit, r.shown(), tc.refusal)
 				}
 				if tc.name == "unlisted edit" {
-					historyCandidateRefusal(t, r, driver)
-					if strings.Contains(r.shown(), "historical files: "+feature) || strings.Contains(r.shown(), third+",") {
-						t.Errorf("got refusal of an approved change, want only the unlisted edit:\n%s", r.shown())
+					historyCandidateRefusal(t, r, feature, driver)
+					if strings.Contains(r.shown(), third+",") {
+						t.Errorf("got refusal of a retired file:\n%s", r.shown())
 					}
 				}
 				return

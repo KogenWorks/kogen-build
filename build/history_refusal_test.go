@@ -110,23 +110,25 @@ func TestRefusesEarlierIntentWritesAtOnceAndContinues(t *testing.T) {
 
 func TestAllowedEarlierIntentWriteSucceeds(t *testing.T) {
 	const p = ".kogen/intents/other/acceptance.feature"
-	e, _ := historyCandidateEnv(t)
+	e := requireCandidateEnv(t)
 	e.write(".kogen/intents/other/intent.md", "# Other\n\nSlug: other\nModel: not applicable — test\nAcceptance:\n- "+p+"\n\nOther.\n")
 	e.run("git", "commit", "-qam", "valid historical Intent")
 	e.allowProtected(project.ProtectedEdit{Path: p, Reason: "update the scenario"})
 	start := e.head()
 	e.prov.then(
-		e.prov.calls(
-			"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"},
-			"write_file", map[string]any{"path": p, "content": "Feature: edited\n"},
-		),
+		e.prov.calls("write_file", map[string]any{"path": p, "content": "Feature: edited\n"}),
+		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}),
 		submit(e.prov, "approve"),
 	)
 	r := e.reviewed()
 	if r.exit != 0 || e.head() == start {
 		t.Fatalf("got exit %d %s, want verified reviewed commit", r.exit, r.shown())
 	}
-	eq(t, "allowed edit", e.run("git", "show", "HEAD:"+p), "Feature: edited\n")
+	eq(t, "earlier Intent unchanged", e.run("git", "show", "HEAD:"+p), "Feature: other\n")
+	output := strings.Join(e.prov.toolOutputs(), "\n")
+	if !strings.Contains(output, "refused:") || !strings.Contains(output, "other") {
+		t.Fatalf("got tool outputs %q, want refusal naming owner %q", output, "other")
+	}
 }
 
 func TestRetiredEarlierIntentEditIsRefusedAtOnce(t *testing.T) {

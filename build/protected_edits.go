@@ -15,6 +15,9 @@ import (
 )
 
 func (s *State) allowsEdit(p string) bool {
+	if strings.HasPrefix(p, ".kogen/intents/") {
+		return false
+	}
 	return slices.ContainsFunc(s.AllowedProtected, func(edit project.ProtectedEdit) bool { return edit.Path == p })
 }
 

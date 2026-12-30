@@ -1,0 +1,50 @@
+{
+  "correct": {
+    "files": {
+      "build/history.go": {
+        "patch": "--- a/build/history.go\n+++ b/build/history.go\n@@ -226,7 +226,7 @@\n \t}\n \tfor _, rel := range candidates {\n \t\towner := historicalOwner(slugs, b.Slug, rel)\n-\t\tif owner == \"\" || !tracked[rel] || b.allowsEdit(rel) {\n+\t\tif owner == \"\" || !tracked[rel] {\n \t\t\tcontinue\n \t\t}\n \t\treturn \"refused: \" + rel + \" belongs to earlier Intent \" + owner + \" and cannot be edited\", nil\n@@ -266,7 +266,7 @@\n \t\tidentities[p] = owner\n \t\tif !present[p] && (owners[owner] || files[p]) {\n \t\t\tretired = append(retired, p)\n-\t\t} else if !present[p] || !b.allowsEdit(p) {\n+\t\t} else {\n \t\t\trefused = append(refused, p)\n \t\t}\n \t}\n"
+      },
+      "build/protected_edits.go": {
+        "patch": "--- a/build/protected_edits.go\n+++ b/build/protected_edits.go\n@@ -15,6 +15,9 @@\n )\n \n func (s *State) allowsEdit(p string) bool {\n+\tif strings.HasPrefix(p, \".kogen/intents/\") {\n+\t\treturn false\n+\t}\n \treturn slices.ContainsFunc(s.AllowedProtected, func(edit project.ProtectedEdit) bool { return edit.Path == p })\n }\n \n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "refuseHistoricalWrite still exempts AllowedProtected",
+      "scenario": "refuseHistoricalWrite refuses a tracked earlier Intent path even when AllowedProtected lists it",
+      "step": "Then build-refuse-intent-history-edits: the check passes",
+      "files": {
+        "build/history.go": {
+          "patch": "--- a/build/history.go\n+++ b/build/history.go\n@@ -226,7 +226,7 @@\n \t}\n \tfor _, rel := range candidates {\n \t\towner := historicalOwner(slugs, b.Slug, rel)\n-\t\tif owner == \"\" || !tracked[rel] {\n+\t\tif owner == \"\" || !tracked[rel] || b.allowsEdit(rel) {\n \t\t\tcontinue\n \t\t}\n \t\treturn \"refused: \" + rel + \" belongs to earlier Intent \" + owner + \" and cannot be edited\", nil\n"
+        },
+        "build/protected_edits.go": {
+          "patch": "--- a/build/protected_edits.go\n+++ b/build/protected_edits.go\n@@ -15,9 +15,6 @@\n )\n \n func (s *State) allowsEdit(p string) bool {\n-\tif strings.HasPrefix(p, \".kogen/intents/\") {\n-\t\treturn false\n-\t}\n \treturn slices.ContainsFunc(s.AllowedProtected, func(edit project.ProtectedEdit) bool { return edit.Path == p })\n }\n \n"
+        }
+      }
+    },
+    {
+      "name": "historicalChanges still exempts AllowedProtected",
+      "scenario": "historicalChanges refuses a modified tracked earlier Intent path even when AllowedProtected lists it",
+      "step": "Then build-refuse-intent-history-edits: the check passes",
+      "files": {
+        "build/history.go": {
+          "patch": "--- a/build/history.go\n+++ b/build/history.go\n@@ -266,7 +266,7 @@\n \t\tidentities[p] = owner\n \t\tif !present[p] && (owners[owner] || files[p]) {\n \t\t\tretired = append(retired, p)\n-\t\t} else {\n+\t\t} else if !present[p] || !b.allowsEdit(p) {\n \t\t\trefused = append(refused, p)\n \t\t}\n \t}\n"
+        },
+        "build/protected_edits.go": {
+          "patch": "--- a/build/protected_edits.go\n+++ b/build/protected_edits.go\n@@ -15,9 +15,6 @@\n )\n \n func (s *State) allowsEdit(p string) bool {\n-\tif strings.HasPrefix(p, \".kogen/intents/\") {\n-\t\treturn false\n-\t}\n \treturn slices.ContainsFunc(s.AllowedProtected, func(edit project.ProtectedEdit) bool { return edit.Path == p })\n }\n \n"
+        }
+      }
+    },
+    {
+      "name": "allowsEdit still allows .kogen/intents/ paths",
+      "scenario": "allowsEdit refuses earlier Intent paths and still allows non-intent protected files",
+      "step": "Then build-refuse-intent-history-edits: the check passes",
+      "files": {
+        "build/protected_edits.go": {
+          "patch": "--- a/build/protected_edits.go\n+++ b/build/protected_edits.go\n@@ -15,9 +15,6 @@\n )\n \n func (s *State) allowsEdit(p string) bool {\n-\tif strings.HasPrefix(p, \".kogen/intents/\") {\n-\t\treturn false\n-\t}\n \treturn slices.ContainsFunc(s.AllowedProtected, func(edit project.ProtectedEdit) bool { return edit.Path == p })\n }\n \n"
+        }
+      }
+    }
+  ]
+}

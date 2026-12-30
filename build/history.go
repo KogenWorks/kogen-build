@@ -226,7 +226,7 @@ func (b *Attempt) refuseHistoricalWrite(call tools.Call) (string, error) {
 	}
 	for _, rel := range candidates {
 		owner := historicalOwner(slugs, b.Slug, rel)
-		if owner == "" || !tracked[rel] || b.allowsEdit(rel) {
+		if owner == "" || !tracked[rel] {
 			continue
 		}
 		return "refused: " + rel + " belongs to earlier Intent " + owner + " and cannot be edited", nil
@@ -266,7 +266,7 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 		identities[p] = owner
 		if !present[p] && (owners[owner] || files[p]) {
 			retired = append(retired, p)
-		} else if !present[p] || !b.allowsEdit(p) {
+		} else {
 			refused = append(refused, p)
 		}
 	}

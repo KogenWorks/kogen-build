@@ -194,3 +194,28 @@ func TestRejectsAllowedApprovalDrift(t *testing.T) {
 		})
 	}
 }
+
+func TestAllowsEditRefusesIntentPaths(t *testing.T) {
+	t.Parallel()
+	s := &State{
+		AllowedProtected: []project.ProtectedEdit{
+			{Path: ".kogen/intents/other/acceptance.feature", Reason: "attempted override"},
+			{Path: "allowed.txt", Reason: "non-intent edit"},
+		},
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"earlier intent file", ".kogen/intents/other/acceptance.feature", false},
+		{"non-intent protected file", "allowed.txt", true},
+		{"unlisted file", "other.txt", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := s.allowsEdit(tc.path); got != tc.want {
+				t.Fatalf("got allowsEdit(%q) = %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+}

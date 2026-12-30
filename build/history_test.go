@@ -140,7 +140,7 @@ func TestAllowedHistoryEdit(t *testing.T) {
 	for _, tc := range []struct {
 		name, command, refusal string
 	}{
-		{"edit", "printf 'Feature: edited\\n' > " + p, ""},
+		{"edit", "printf 'Feature: edited\\n' > " + p, "history_changed"},
 		{"symlink", "rm " + p + "; ln -s ../../../app.txt " + p, "baseline_changed"},
 		{"deletion", "rm " + p, "history_changed"},
 	} {

@@ -296,18 +296,23 @@ func TestScreenBuildRecoveryLeavesTheAddedProtectionOutOfTheComparison(t *testin
 
 func TestScreenBuildWithAnAllowedProtectedEditLands(t *testing.T) {
 	t.Parallel()
-	const feature = ".kogen/intents/other/acceptance.feature"
+	const allowed = "allowed.txt"
 	p := newScreenProject(t, false, "")
-	p.write(".kogen/intents/other/intent.md", "# Other\n\nSlug: other\nModel: not applicable — test\nAcceptance:\n- "+feature+"\n\nOther.\n")
-	p.write(feature, "Feature: other\n")
-	p.run("git", "add", ".kogen/intents/other")
-	p.run("git", "commit", "-qm", "earlier Intent")
+	cfg, err := project.LoadConfig(p.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Protect = append(cfg.Protect, allowed)
+	p.write(project.ConfigPath, project.RenderConfig(cfg))
+	p.write(allowed, "allowed\n")
+	p.run("git", "add", project.ConfigPath, allowed)
+	p.run("git", "commit", "-qm", "protected file")
 	p.useExecutor("")
-	p.allowProtected(project.ProtectedEdit{Path: feature, Reason: "update the scenario"})
+	p.allowProtected(project.ProtectedEdit{Path: allowed, Reason: "refresh the fixture"})
 	reviews := 0
-	a := p.build(withExecutor(writes(t, func(root string) { writeFile(t, filepath.Join(root, feature), "Feature: edited\n", 0o644) }), &reviews))
+	a := p.build(withExecutor(writes(t, func(root string) { writeFile(t, filepath.Join(root, allowed), "edited\n", 0o644) }), &reviews))
 	if a.exit != 0 {
 		t.Fatalf("exit %d\n%s", a.exit, a.shown())
 	}
-	eq(t, "allowed edit", p.run("git", "show", "HEAD:"+feature), "Feature: edited\n")
+	eq(t, "allowed edit", p.run("git", "show", "HEAD:"+allowed), "edited\n")
 }
