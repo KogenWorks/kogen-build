@@ -38,9 +38,14 @@ func TestSuccessiveModelIntentsKeepIndependentSpecifications(t *testing.T) {
 		}
 	}
 	run(testSlug)
-	firstRecord := e.read(".kogen/models/fixture/model.json")
-	if e.read(".kogen/models/fixture/model.qnt") != model || e.read(project.ModelPath(testSlug)) != model {
+	if e.read("spec/quint/fixture.qnt") != model || e.read(project.ModelPath(testSlug)) != model {
 		t.Fatal("model bytes changed")
+	}
+	if _, err := os.Stat(filepath.Join(e.root, ".kogen/models")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .kogen/models: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, "spec/quint/model.json")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected spec/quint/model.json: %v", err)
 	}
 	slug := "later"
 	laterModel := "module later { val Good = true }\n"
@@ -71,14 +76,14 @@ func TestSuccessiveModelIntentsKeepIndependentSpecifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(slug)
-	if e.read(".kogen/models/fixture/model.json") != firstRecord || e.read(".kogen/models/later/model.qnt") != laterModel {
+	if e.read("spec/quint/fixture.qnt") != model || e.read("spec/quint/later.qnt") != laterModel {
 		t.Fatal("maintained models changed")
 	}
 	specs, err := maintainedModels(e.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []project.ModelSpec{{Path: ".kogen/models/fixture/model.qnt", Invariants: []string{"Safe", "Other"}, Seed: "007", Samples: "03", Steps: "04"}, {Path: ".kogen/models/later/model.qnt", Invariants: []string{"Good"}, Seed: "9", Samples: "5", Steps: "6"}}
+	want := []project.ModelSpec{{Path: "spec/quint/fixture.qnt"}, {Path: "spec/quint/later.qnt"}}
 	if !reflect.DeepEqual(specs, want) {
 		t.Fatalf("specs: %#v", specs)
 	}
@@ -95,21 +100,22 @@ func TestSuccessiveModelIntentsKeepIndependentSpecifications(t *testing.T) {
 		calls = append(calls, args)
 	}
 	for _, m := range want {
-		for _, inv := range m.Invariants {
-			expected := []string{"run", m.Path, "--backend", "typescript", "--invariant", inv, "--seed", m.Seed, "--max-samples", m.Samples, "--max-steps", m.Steps}
-			found := false
-			for _, call := range calls {
-				if reflect.DeepEqual(call, expected) {
-					found = true
-				}
-			}
-			if !found {
-				t.Fatalf("missing %v in %v", expected, calls)
+		expected := []string{"typecheck", m.Path}
+		found := false
+		for _, call := range calls {
+			if reflect.DeepEqual(call, expected) {
+				found = true
 			}
 		}
+		if !found {
+			t.Fatalf("missing %v in %v", expected, calls)
+		}
 	}
-	for _, p := range []string{".kogen/models/fixture/model.json", ".kogen/models/later/model.json", ".kogen/models/later/model.qnt"} {
+	for _, p := range []string{"spec/quint/fixture.qnt", "spec/quint/later.qnt"} {
 		e.gitOut("show", "HEAD:"+p)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, ".kogen/models")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .kogen/models: %v", err)
 	}
 }
 
@@ -124,19 +130,17 @@ func TestModelFreeBuildDoesNotCreateModelStorage(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.root, ".kogen/models")); !os.IsNotExist(err) {
 		t.Fatalf("model storage: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(e.root, "spec/quint")); !os.IsNotExist(err) {
+		t.Fatalf("spec/quint storage: %v", err)
+	}
 }
 
 func TestResumeVerifiesMaintainedModel(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	spec := project.ModelSpec{Path: ".kogen/models/earlier/model.qnt", Invariants: []string{"Safe"}, Seed: "7", Samples: "3", Steps: "4"}
-	record, err := json.Marshal(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.write(spec.Path, "module earlier { val Safe = true }\n")
-	e.write(".kogen/models/earlier/model.json", string(record))
-	e.run("git", "add", ".kogen/models")
+	modelPath := "spec/quint/earlier.qnt"
+	e.write(modelPath, "module earlier { val Safe = true }\n")
+	e.run("git", "add", "spec/quint")
 	e.run("git", "commit", "-qm", "maintained model")
 	e.approve()
 	node, err := exec.LookPath("node")
@@ -157,7 +161,7 @@ func TestResumeVerifiesMaintainedModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `["run",".kogen/models/earlier/model.qnt","--backend","typescript","--invariant","Safe","--seed","7","--max-samples","3","--max-steps","4"]`) {
+	if !strings.Contains(string(data), `["typecheck","spec/quint/earlier.qnt"]`) {
 		t.Fatalf("resume trace: %s", data)
 	}
 }
@@ -175,9 +179,6 @@ func TestPromoteEmptyDirectoryUsesApprovedModel(t *testing.T) {
 			e.write(project.ModelPath(testSlug), source)
 			e.write(project.IntentMDPath(testSlug), strings.Replace(original, "not applicable — no model for this fixture", project.ModelPath(testSlug)+" invariants=Safe seed=7 samples=3 steps=4", 1))
 			e.approve()
-			if err := os.MkdirAll(filepath.Join(e.root, ".kogen/models", testSlug), 0755); err != nil {
-				t.Fatal(err)
-			}
 			node, err := exec.LookPath("node")
 			if err != nil {
 				t.Fatal(err)
@@ -189,16 +190,14 @@ func TestPromoteEmptyDirectoryUsesApprovedModel(t *testing.T) {
 			if a.exit != 0 {
 				t.Fatalf("%s err=%v stderr=%s", a.shown(), a.err, a.errs.String())
 			}
-			if got := e.read(".kogen/models/fixture/model.qnt"); got != source {
+			if got := e.read("spec/quint/fixture.qnt"); got != source {
 				t.Fatalf("model: %q", got)
 			}
-			var spec project.ModelSpec
-			if err := json.Unmarshal([]byte(e.read(".kogen/models/fixture/model.json")), &spec); err != nil {
-				t.Fatal(err)
+			if _, err := os.Stat(filepath.Join(e.root, ".kogen/models")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected .kogen/models: %v", err)
 			}
-			want := project.ModelSpec{Path: ".kogen/models/fixture/model.qnt", Invariants: []string{"Safe"}, Seed: "7", Samples: "3", Steps: "4"}
-			if !reflect.DeepEqual(spec, want) {
-				t.Fatalf("spec: %#v", spec)
+			if _, err := os.Stat(filepath.Join(e.root, "spec/quint/model.json")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected spec/quint/model.json: %v", err)
 			}
 		})
 	}
@@ -210,7 +209,7 @@ func TestPromoteEmptyApprovedSourceRefused(t *testing.T) {
 	e.write(project.ModelPath(testSlug), "")
 	e.write(project.IntentMDPath(testSlug), strings.Replace(original, "not applicable — no model for this fixture", project.ModelPath(testSlug)+" invariants=Safe seed=7 samples=3 steps=4", 1))
 	e.approve()
-	dir := filepath.Join(e.root, ".kogen/models", testSlug)
+	dir := filepath.Join(e.root, "spec/quint")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -237,40 +236,59 @@ func TestMaintainedModelsDiscovery(t *testing.T) {
 	if specs, err := maintainedModels(root); err != nil || specs != nil {
 		t.Fatalf("absent models root: %#v, %v", specs, err)
 	}
-	dir := filepath.Join(root, ".kogen/models")
-	writeFile(t, filepath.Join(dir, "stray"), "not a directory\n", 0644)
-	empty := filepath.Join(dir, "leftover")
-	if err := os.MkdirAll(empty, 0755); err != nil {
-		t.Fatal(err)
+	dir := filepath.Join(root, "spec/quint")
+	writeFile(t, filepath.Join(dir, "README.md"), "# Quint\n", 0644)
+	writeFile(t, filepath.Join(dir, "alpha.qnt"), "module alpha { val Safe = true }\n", 0644)
+	writeFile(t, filepath.Join(dir, "beta.qnt"), "module beta { val Good = true }\n", 0644)
+	writeFile(t, filepath.Join(root, ".kogen/models/old/model.json"), `{"path":".kogen/models/old/model.qnt"}`, 0644)
+	writeFile(t, filepath.Join(root, ".kogen/models/old/model.qnt"), "module old { val Old = true }\n", 0644)
+	specs, err := maintainedModels(root)
+	if err != nil {
+		t.Fatalf("maintainedModels: %v", err)
 	}
-	if specs, err := maintainedModels(root); err != nil || specs != nil {
-		t.Fatalf("non-directory entry and empty leftover: %#v, %v", specs, err)
-	}
-	if entries, err := os.ReadDir(empty); err != nil || len(entries) != 0 {
-		t.Fatalf("empty leftover changed: %v, %v", entries, err)
+	want := []project.ModelSpec{{Path: "spec/quint/alpha.qnt"}, {Path: "spec/quint/beta.qnt"}}
+	if !reflect.DeepEqual(specs, want) {
+		t.Fatalf("specs got %#v, want %#v", specs, want)
 	}
 	for _, tc := range []struct {
 		name  string
-		files map[string]string
+		setup func(t *testing.T, root string)
 		want  string
 	}{
-		{"no_model_path", map[string]string{".kogen/models/incomplete/model.json": "{}", ".kogen/models/incomplete/model.qnt": "module incomplete {}\n"}, ".kogen/models/incomplete/model.json"},
-		{"directory_source", map[string]string{".kogen/models/dirsource/model.json": `{"path":".kogen/models/dirsource/model.qnt"}`, ".kogen/models/dirsource/model.qnt/keep": "x"}, ".kogen/models/dirsource/model.qnt"},
+		{
+			name: "directory_source",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Join(root, "spec/quint/bad.qnt"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "spec/quint/bad.qnt",
+		},
+		{
+			name: "symlink_source",
+			setup: func(t *testing.T, root string) {
+				t.Helper()
+				target := filepath.Join(root, "outside.qnt")
+				writeFile(t, target, "module outside {}\n", 0644)
+				dir := filepath.Join(root, "spec/quint")
+				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(dir, "link.qnt")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "spec/quint/link.qnt",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			for path, data := range tc.files {
-				writeFile(t, filepath.Join(root, path), data, 0644)
-			}
+			tc.setup(t, root)
 			_, err := maintainedModels(root)
 			e, ok := sys.AsError(err)
 			if !ok || e.Class != "candidate" || e.Exit != 1 || !strings.Contains(e.Detail, tc.want) {
 				t.Fatalf("wanted candidate refusal naming %s, got %v", tc.want, err)
-			}
-			for path, data := range tc.files {
-				if got, err := os.ReadFile(filepath.Join(root, path)); err != nil || string(got) != data {
-					t.Fatalf("input %s changed: %q, %v", path, got, err)
-				}
 			}
 		})
 	}

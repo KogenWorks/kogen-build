@@ -59,7 +59,11 @@ func (b *Attempt) openingMessage() ([]any, error) {
 
 func (b *Attempt) brief() (executor.Brief, error) {
 	modelText := ""
-	if t, err := readFile(b.Root, project.ModelPath(b.Slug)); err == nil {
+	modelPath := b.livingModelPath()
+	if modelPath == "" {
+		modelPath = project.ModelPath(b.Slug)
+	}
+	if t, err := readFile(b.Root, modelPath); err == nil {
 		modelText = "\n# model.qnt\n\n```quint\n" + string(t) + "```\n"
 	}
 	knowledge := ""

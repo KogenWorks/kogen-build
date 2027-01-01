@@ -28,7 +28,7 @@ sh spec/check.sh
 
 ## Why `spec/check.sh` runs no separate Quint model
 
-`KogenWorks/kogen/spec/quint/` already maintains checked Quint models covering the Build lifecycle (`build.qnt`), protected-blocker recovery (`recovery.qnt`), run locking (`run_control.qnt`), and staged execution (`stages.qnt`), and this repository keeps per-Intent models under `.kogen/models/`. Adding a standalone Quint run inside `spec/check.sh` would duplicate that coverage, add multi-second startup overhead, and fail when checks run directly without `KOGEN_QUINT`. The stateful Build, custody, resume, recovery, and reconstruction invariants stated in `spec/prose/` are verified directly against the real package and binary by the Gherkin scenarios.
+`KogenWorks/kogen/spec/quint/` already maintains checked Quint models covering the Build lifecycle (`build.qnt`), protected-blocker recovery (`recovery.qnt`), run locking (`run_control.qnt`), and staged execution (`stages.qnt`), and this repository keeps living Quint models under `spec/quint/`. Adding a standalone Quint run inside `spec/check.sh` would duplicate that coverage, add multi-second startup overhead, and fail when checks run directly without `KOGEN_QUINT`. The stateful Build, custody, resume, recovery, and reconstruction invariants stated in `spec/prose/` are verified directly against the real package and binary by the Gherkin scenarios.
 
 ## Outside this spec
 
