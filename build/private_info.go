@@ -214,6 +214,7 @@ func scanDiffAddedLines(diff string, words []string, badNames map[string]bool) [
 	var currentPath string
 	inHunk := false
 	lineNum := 0
+	kindsByLine := map[string][]string{}
 	for _, raw := range strings.Split(diff, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
 		if strings.HasPrefix(line, "diff --git ") {
@@ -234,6 +235,7 @@ func scanDiffAddedLines(diff string, words []string, badNames map[string]bool) [
 				}
 			}
 			currentPath = strings.TrimPrefix(target, "b/")
+			clear(kindsByLine)
 			continue
 		}
 		if strings.HasPrefix(line, "@@ ") {
@@ -251,7 +253,12 @@ func scanDiffAddedLines(diff string, words []string, badNames map[string]bool) [
 			continue
 		}
 		if strings.HasPrefix(line, "+") {
-			for _, k := range scanPrivateInfo(currentPath, line[1:], words) {
+			kinds, scanned := kindsByLine[line]
+			if !scanned {
+				kinds = scanPrivateInfo(currentPath, line[1:], words)
+				kindsByLine[line] = kinds
+			}
+			for _, k := range kinds {
 				where := fmt.Sprintf("%s:%d", currentPath, lineNum)
 				if badNames[currentPath] {
 					where = fmt.Sprintf("file name:%d", lineNum)

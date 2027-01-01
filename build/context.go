@@ -109,11 +109,16 @@ const reservedOutputTokens = agent.OutputReserveTokens
 // path under the runs folder, private folders and file, bytes equal to the recorded hash.
 func (b *Attempt) validateWorkingContext() error {
 	runs := b.Root + "/.kogen/local/runs"
+	safe := map[string]bool{}
 	for _, owner := range sortedOwners(b.WorkingContext) {
 		for _, ref := range b.WorkingContext[owner].History {
 			path := ref.Path
 			ok := filepath.IsAbs(path) && filepath.Clean(path) == path && strings.HasPrefix(path, runs+"/")
-			ok = ok && safeDirectories(filepath.Dir(path), runs) && safeFile(path)
+			if dir := filepath.Dir(path); ok && !safe[dir] {
+				safe[dir] = safeDirectories(dir, runs)
+				ok = safe[dir]
+			}
+			ok = ok && safeFile(path)
 			if ok {
 				data, err := os.ReadFile(path)
 				ok = err == nil && core.HashHex(data) == ref.SHA256

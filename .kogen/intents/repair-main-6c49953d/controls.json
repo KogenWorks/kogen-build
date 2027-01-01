@@ -1,0 +1,1 @@
+{"deferred":"The repair is a performance change found by profiling across the build package and its large test files; no honest reference implementation fits the shaping budget.","unproven":[{"scenario":"The review allowance tests pass and cost less CPU","needs":"build/review_test.go"}]}

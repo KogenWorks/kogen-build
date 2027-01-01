@@ -62,6 +62,8 @@ type Attempt struct {
 	callerIndexMoved bool     // a caller commit through this checkout moved the index during a round
 	roundIndex       string
 	privateBadNames  map[string]bool
+	reviewArchives   map[string]reviewArchive
+	prefillsSeen     map[string]map[string]string
 	repo             *git.Repo
 	cache            *provider.Cache
 	facts            *localFacts

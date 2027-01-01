@@ -350,6 +350,8 @@ type reviewCustody struct {
 	parts   []string
 	own     int
 	review  int
+
+	prefills map[string]map[string]string
 }
 
 func (b *Attempt) reviewCustody(input []any) (*reviewCustody, error) {
@@ -357,22 +359,19 @@ func (b *Attempt) reviewCustody(input []any) (*reviewCustody, error) {
 	if state == nil {
 		return nil, nil
 	}
-	c := &reviewCustody{windows: [][]any{input}, sources: map[string]string{}, numbers: map[string]int{}, review: b.Review}
+	if b.prefillsSeen == nil {
+		b.prefillsSeen = map[string]map[string]string{}
+	}
+	c := &reviewCustody{windows: [][]any{input}, sources: map[string]string{}, numbers: map[string]int{}, review: b.Review, prefills: b.prefillsSeen}
 	c.own = len(state.History) + 1
 	for _, ref := range state.History {
-		data, err := os.ReadFile(ref.Path)
+		archive, err := b.readReviewArchive(ref.Path)
 		if err != nil {
 			return nil, err
 		}
-		v, err := decodeJSONNumbers(data)
-		if err != nil {
-			return nil, fmt.Errorf("working-context archive %s: %w", ref.Path, err)
-		}
-		doc, _ := v.(map[string]any)
-		window, _ := doc["input"].([]any)
-		c.windows = append(c.windows, window)
-		if source, ok := doc["review_source"].(map[string]any); ok && core.Display(source["review"]) == itoa(b.Review) {
-			c.sources[ref.Path] = "1\t" + strings.TrimRight(string(data), "\n")
+		c.windows = append(c.windows, archive.window)
+		if source := archive.source; source != nil && core.Display(source["review"]) == itoa(b.Review) {
+			c.sources[ref.Path] = "1\t" + strings.TrimRight(archive.text, "\n")
 			part, _ := source["part"].(json.Number)
 			n, err := part.Int64()
 			if err != nil || n < 1 {
@@ -386,6 +385,35 @@ func (b *Attempt) reviewCustody(input []any) (*reviewCustody, error) {
 		}
 	}
 	return c, nil
+}
+
+type reviewArchive struct {
+	text   string
+	window []any
+	source map[string]any
+}
+
+func (b *Attempt) readReviewArchive(path string) (reviewArchive, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return reviewArchive{}, err
+	}
+	if known, ok := b.reviewArchives[path]; ok && known.text == string(data) {
+		return known, nil
+	}
+	v, err := decodeJSONNumbers(data)
+	if err != nil {
+		return reviewArchive{}, fmt.Errorf("working-context archive %s: %w", path, err)
+	}
+	doc, _ := v.(map[string]any)
+	archive := reviewArchive{text: string(data)}
+	archive.window, _ = doc["input"].([]any)
+	archive.source, _ = doc["review_source"].(map[string]any)
+	if b.reviewArchives == nil {
+		b.reviewArchives = map[string]reviewArchive{}
+	}
+	b.reviewArchives[path] = archive
+	return archive, nil
 }
 
 // delivered is the pinned parts some window delivered completely (see materialUnread): by a
@@ -459,7 +487,7 @@ func prefillMessage(review int, parts []any) (map[string]any, error) {
 
 // prefillEntries is path -> text of a prefill message of this review; nil for any other item
 // (another marker, content that is not JSON, another version or another review).
-func prefillEntries(item any, review int) map[string]string {
+func prefillEntries(item any, review int, known map[string]map[string]string) map[string]string {
 	m, _ := item.(map[string]any)
 	text, ok := m["content"].(string)
 	if !ok || m["role"] != "user" {
@@ -468,6 +496,10 @@ func prefillEntries(item any, review int) map[string]string {
 	body, ok := strings.CutPrefix(text, prefillMarker+"\n")
 	if !ok {
 		return nil
+	}
+	key := itoa(review) + "\n" + body
+	if out, ok := known[key]; ok {
+		return out
 	}
 	v, err := decodeJSONNumbers([]byte(body))
 	if err != nil {
@@ -487,6 +519,7 @@ func prefillEntries(item any, review int) map[string]string {
 			out[path] = read
 		}
 	}
+	known[key] = out
 	return out
 }
 
@@ -502,7 +535,7 @@ func (c *reviewCustody) prefillScan(window []any) (proven, pending map[string]bo
 		}
 	}
 	for i, item := range window {
-		for path, read := range prefillEntries(item, c.review) {
+		for path, read := range prefillEntries(item, c.review, c.prefills) {
 			if want, ok := c.sources[path]; !ok || read != want {
 				continue
 			}
@@ -558,33 +591,37 @@ func (b *Attempt) prefillSource(role project.Role, instructions string, defs, in
 		}
 		return slices.Concat(input, []any{msg}), msg, nil
 	}
-	fits := func(k int) (bool, error) {
+	measureParts := func(k int) (tools.Measurement, error) {
 		candidate, _, err := build(k)
 		if err != nil {
-			return false, err
+			return tools.Measurement{}, err
 		}
-		m, err := measure(b.bodyOf(role, instructions, candidate, defs, "review"), role)
-		if err != nil {
-			return false, err
-		}
-		return m.Fits && m.RenderedBytes+prefillMargin <= m.InputBudgetBytes, nil
+		return measure(b.bodyOf(role, instructions, candidate, defs, "review"), role)
 	}
-	ok, err := fits(1)
-	if err != nil || !ok {
+	spare := func(m tools.Measurement) int { return m.InputBudgetBytes - prefillMargin - m.RenderedBytes }
+	fits := func(m tools.Measurement) bool { return m.Fits && spare(m) >= 0 }
+	one, err := measureParts(1)
+	if err != nil || !fits(one) {
 		return input, err
 	}
-	// The rendered size only grows with the parts: the largest fitting run by bisection.
+	// The rendered size only grows with the parts: the largest fitting run, from a linear guess.
 	lo, hi := 1, len(candidates)
+	guess := 1 + spare(one)/max(1, len(c.sources[candidates[0]]))
 	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		ok, err := fits(mid)
+		mid := min(max(guess, lo+1), hi)
+		m, err := measureParts(mid)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		if fits(m) {
 			lo = mid
 		} else {
 			hi = mid - 1
+		}
+		bytesPerPart := max(1, (m.RenderedBytes-one.RenderedBytes)/(mid-1))
+		guess = 1 + spare(one)/bytesPerPart
+		if guess <= lo || guess > hi {
+			guess = (lo + hi + 1) / 2
 		}
 	}
 	out, msg, err := build(lo)

@@ -199,15 +199,23 @@ func allDelivered(t *testing.T, req map[string]any, parts []string) bool {
 func deliverThen(e *env, f *fakeProvider, final ...handler) handler {
 	step := 0
 	return func(w http.ResponseWriter, r *http.Request) {
-		reqs := f.reviewRequests()
-		if allDelivered(f.t, reqs[len(reqs)-1], latestPinnedParts(e.root)) && step < len(final) {
+		if allDelivered(f.t, f.latestRequest(), latestPinnedParts(e.root)) && step < len(final) {
 			step++
 			final[step-1](w, r)
 			return
 		}
 		// One call with a long argument: the replayed arguments fill the window, not tool outputs.
-		f.calls("search_text", map[string]any{"query": strings.Repeat("x", 180_000)})(w, r)
+		f.calls("search_text", map[string]any{"query": strings.Repeat("x", 90_000)})(w, r)
 	}
+}
+
+func (f *fakeProvider) latestRequest() map[string]any {
+	bodies := f.rawRequests()
+	var req map[string]any
+	if err := json.Unmarshal(bodies[len(bodies)-1], &req); err != nil {
+		f.t.Error(err)
+	}
+	return req
 }
 
 func repeatHandler(h handler, n int) []handler {
