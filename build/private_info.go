@@ -306,7 +306,7 @@ func containsSecret(filePath, text string) bool {
 func allowsSyntheticValues(filePath string) bool {
 	dirs, name := path.Split(filePath)
 	dirs = "/" + dirs
-	for _, dir := range []string{"/features/steps/", "/testdata/", "/fixtures/"} {
+	for _, dir := range []string{"/features/steps/", "/spec/steps/", "/spec/features/", "/test/", "/tests/", "/testdata/", "/fixtures/"} {
 		if strings.Contains(dirs, dir) {
 			return true
 		}

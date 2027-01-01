@@ -1,0 +1,72 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+type syntheticDirsLine struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
+}
+
+type syntheticDirsReviewer struct {
+	approveWithoutReview
+	reviews *int
+}
+
+func (r syntheticDirsReviewer) Review(ctx context.Context, b *Attempt, pass verify.Pass) (Approved, error) {
+	*r.reviews++
+	return r.approveWithoutReview.Review(ctx, b, pass)
+}
+
+func TestAcceptanceSyntheticDirs(t *testing.T) {
+	raw, err := os.ReadFile(os.Getenv("SYNTHETIC_CASE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []syntheticDirsLine
+	if err := json.Unmarshal(raw, &lines); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	var writes, repairs []any
+	for _, l := range lines {
+		writes = append(writes, "write_file", map[string]any{"path": l.Path, "content": "start\n" + l.Text + "\n"})
+		repairs = append(repairs, "write_file", map[string]any{"path": l.Path, "content": "start\nclean\n"})
+	}
+	reviews := 0
+	reviewsAtRepair := -1
+	feedback := ""
+	repair := e.prov.calls(repairs...)
+	e.prov.then(e.prov.calls(writes...), func(w http.ResponseWriter, r *http.Request) {
+		reviewsAtRepair = reviews
+		bodies := e.prov.rawRequests()
+		feedback = string(bodies[len(bodies)-1])
+		repair(w, r)
+	})
+	start := e.head()
+	a := e.build(func(in *Input) { in.Deps.Reviewer = syntheticDirsReviewer{reviews: &reviews} })
+	var reported []string
+	for _, l := range lines {
+		if strings.Contains(feedback, l.Path+":2: secret") {
+			reported = append(reported, l.Path)
+		}
+	}
+	result, err := json.Marshal(map[string]any{
+		"exit": a.exit, "landed": e.head() != start, "reviews": reviews,
+		"reviewsAtRepair": reviewsAtRepair, "reported": reported, "output": a.shown(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("SYNTHETIC_RESULT"), result, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
