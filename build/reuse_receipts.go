@@ -18,7 +18,7 @@ import (
 
 // The baseline reuse shadow supplies optional baseline reuse evidence. It looks for
 // an earlier green result of the same check (same command, start tree and check environment, by
-// Verification's reuse key) exists. For checks still executed, it logs one reuse_shadow event and collects receipts.
+// Verification's reuse key) exists. It logs one reuse_shadow event per evaluated check and collects receipts of the executed ones.
 // A failure of the shadow is logged once as reuse_shadow_unavailable.
 
 const (
@@ -39,6 +39,8 @@ type reuseReceipt struct {
 	WallMS int64  `json:"wall_ms"`
 	Source string `json:"source"`
 	Log    string `json:"log"`
+
+	LandedKey string `json:"landed_key,omitempty"`
 }
 
 // reuseShadowState is what the shadow keeps for one run log: whether it already reported itself
@@ -126,30 +128,58 @@ func readReuseReceipts(path string) ([]reuseReceipt, error) {
 			continue
 		}
 		var fields struct {
-			Key    *string `json:"key"`
-			Name   *string `json:"name"`
-			Status *int    `json:"status"`
-			WallMS *int64  `json:"wall_ms"`
-			Source *string `json:"source"`
-			Log    *string `json:"log"`
+			Key       *string `json:"key"`
+			Name      *string `json:"name"`
+			Status    *int    `json:"status"`
+			WallMS    *int64  `json:"wall_ms"`
+			Source    *string `json:"source"`
+			Log       *string `json:"log"`
+			LandedKey string  `json:"landed_key"`
 		}
 		if err := json.Unmarshal(line, &fields); err != nil || fields.Key == nil || fields.Name == nil || fields.Status == nil || fields.WallMS == nil || fields.Source == nil || fields.Log == nil || *fields.Key == "" || *fields.Name == "" || *fields.Source == "" || *fields.Log == "" {
 			return nil, fmt.Errorf("receipt file %s is corrupt at line %d", path, n+1)
 		}
-		out = append(out, reuseReceipt{Key: *fields.Key, Name: *fields.Name, Status: *fields.Status, WallMS: *fields.WallMS, Source: *fields.Source, Log: *fields.Log})
+		out = append(out, reuseReceipt{Key: *fields.Key, Name: *fields.Name, Status: *fields.Status, WallMS: *fields.WallMS, Source: *fields.Source, Log: *fields.Log, LandedKey: fields.LandedKey})
 	}
 	return out, nil
 }
 
-// appendReuseReceipts appends receipts to the file and keeps its newest reuseReceiptBound lines.
-func appendReuseReceipts(path string, receipts ...reuseReceipt) error {
-	var add []byte
+func reuseReceiptLines(receipts []reuseReceipt) ([]byte, error) {
+	var lines []byte
 	for _, r := range receipts {
 		line, err := json.Marshal(r)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		add = append(add, append(line, '\n')...)
+		lines = append(lines, append(line, '\n')...)
+	}
+	return lines, nil
+}
+
+func replaceReuseReceiptFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".reuse-shadow-")
+	if err != nil {
+		return fmt.Errorf("receipt file: %w", err)
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		return fmt.Errorf("receipt file: %w", err)
+	}
+	return nil
+}
+
+// appendReuseReceipts appends receipts to the file and keeps its newest reuseReceiptBound lines.
+func appendReuseReceipts(path string, receipts ...reuseReceipt) error {
+	add, err := reuseReceiptLines(receipts)
+	if err != nil {
+		return err
 	}
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -171,22 +201,7 @@ func appendReuseReceipts(path string, receipts ...reuseReceipt) error {
 	}
 	all := bytes.Split(bytes.TrimSuffix(append(old, add...), []byte("\n")), []byte("\n"))
 	all = all[len(all)-reuseReceiptBound:]
-	f, err := os.CreateTemp(filepath.Dir(path), ".reuse-shadow-")
-	if err != nil {
-		return fmt.Errorf("receipt file: %w", err)
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(append(bytes.Join(all, []byte("\n")), '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
-		return fmt.Errorf("receipt file: %w", err)
-	}
-	return nil
+	return replaceReuseReceiptFile(path, append(bytes.Join(all, []byte("\n")), '\n'))
 }
 
 // baselineShadow is the shadow of one baseline: the receipt file as the baseline began, and the
@@ -228,8 +243,9 @@ func (sh *baselineShadow) keyFor(c project.Check) string {
 
 // shadowProbe is the question asked of the shadow before a check runs.
 type shadowProbe struct {
-	key string
-	hit *reuseReceipt
+	key    string
+	hit    *reuseReceipt
+	landed bool
 }
 
 // reuseShadowBegin starts the shadow of a baseline: it reads the receipt file and finds the
@@ -268,23 +284,42 @@ func (sh *baselineShadow) probe(c project.Check) shadowProbe {
 		return shadowProbe{}
 	}
 	p := shadowProbe{key: sh.keyFor(c)}
-	find := func(key string) *reuseReceipt {
+	find := func(matches func(reuseReceipt) bool) *reuseReceipt {
 		for i := len(sh.receipts) - 1; i >= 0; i-- {
-			if r := sh.receipts[i]; r.Key == key && r.Status == 0 {
+			if r := sh.receipts[i]; matches(r) && r.Status == 0 {
 				return &sh.receipts[i]
 			}
 		}
 		return nil
 	}
-	p.hit = find(p.key)
+	keyed := func(key string) func(reuseReceipt) bool {
+		return func(r reuseReceipt) bool { return r.Key == key }
+	}
+	p.hit = find(keyed(p.key))
 	if p.hit == nil && sh.without != "" && !sh.b.readsOwnIntent(c) {
 		if whole := sh.wholeKey(c.Run); whole != p.key {
-			if hit := find(whole); hit != nil {
+			if hit := find(keyed(whole)); hit != nil {
 				p.key, p.hit = whole, hit
 			}
 		}
 	}
+	if p.hit == nil && !sh.b.readsOwnIntent(c) {
+		p.hit = find(func(r reuseReceipt) bool { return r.LandedKey == p.key })
+		p.landed = p.hit != nil
+	}
 	return p
+}
+
+func (sh *baselineShadow) observeReused(p shadowProbe, name, receipt string) {
+	if sh == nil || sh.b.reuseShadowOff() {
+		return
+	}
+	sh.log(name, p.key, true, receipt, 0, 0, true)
+}
+
+func (sh *baselineShadow) log(name, key string, wouldReuse bool, receipt string, status int, wallMS int64, agrees bool) {
+	sh.b.Run.Event(map[string]any{"event": "reuse_shadow", "name": name, "reuse_sha256": key, "would_reuse": wouldReuse,
+		"receipt": receipt, "actual_status": status, "actual_wall_ms": wallMS, "agrees": agrees})
 }
 
 // observe logs the reuse_shadow event of a check that ran and keeps its receipt.
@@ -298,8 +333,7 @@ func (sh *baselineShadow) observe(p shadowProbe, name string, status int, wallMS
 		receipt = p.hit.Log
 	}
 	agrees := !wouldReuse || status == 0
-	b.Run.Event(map[string]any{"event": "reuse_shadow", "name": name, "reuse_sha256": p.key, "would_reuse": wouldReuse,
-		"receipt": receipt, "actual_status": status, "actual_wall_ms": wallMS, "agrees": agrees})
+	sh.log(name, p.key, wouldReuse, receipt, status, wallMS, agrees)
 	if !agrees {
 		b.s.Progress(fmt.Sprintf("kogen: reuse shadow: check %s would have been reused from %s, but it exited %d", name, receipt, status))
 	}
@@ -382,6 +416,50 @@ func (b *Attempt) recordPassReceipts() {
 	path, err := reuseReceiptPath(b.Root)
 	if err == nil {
 		err = appendReuseReceipts(path, receipts...)
+	}
+	if err != nil {
+		b.reuseShadowUnavailable(err.Error())
+	}
+}
+
+func (b *Attempt) recordLandedKeys(tree string, results []verify.CommandResult) {
+	b.recordPassReceipts()
+	if b.reuseShadowOff() {
+		return
+	}
+	path, err := reuseReceiptPath(b.Root)
+	if err != nil {
+		b.reuseShadowUnavailable(err.Error())
+		return
+	}
+	receipts, err := readReuseReceipts(path)
+	if err != nil {
+		b.reuseShadowUnavailable(err.Error())
+		return
+	}
+	key := b.hostKeyer(tree)
+	changed := false
+	for _, c := range b.Config.Checks {
+		passed := slices.ContainsFunc(results, func(r verify.CommandResult) bool {
+			return r.Name == c.Name && r.Command == c.Run && r.Status == 0
+		})
+		if !passed || b.readsOwnIntent(c) || key(c.Run) == "" {
+			continue
+		}
+		for i, r := range slices.Backward(receipts) {
+			if r.Name == c.Name && r.Status == 0 && r.Source == reuseSourcePass && r.Log == b.Run.LogPath {
+				receipts[i].LandedKey = key(c.Run)
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return
+	}
+	data, err := reuseReceiptLines(receipts)
+	if err == nil {
+		err = replaceReuseReceiptFile(path, data)
 	}
 	if err != nil {
 		b.reuseShadowUnavailable(err.Error())

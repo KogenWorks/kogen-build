@@ -129,6 +129,9 @@ func TestReuseShadowReceiptsAndEvent(t *testing.T) {
 				t.Fatalf("no baseline_reuse_receipt for %s in run %s", c, next)
 			}
 			eq(t, "receipt "+c, hit["receipt"], any(e.runPath(id, "log.jsonl")))
+			shadow := reuseShadowEventFor(t, e, next, c)
+			eq(t, "would_reuse "+c, shadow["would_reuse"], any(true))
+			eq(t, "agrees "+c, shadow["agrees"], any(true))
 			if !hex64.MatchString(hit["reuse_sha256"].(string)) {
 				t.Fatalf("reuse_sha256 %v", hit["reuse_sha256"])
 			}
@@ -139,7 +142,7 @@ func TestReuseShadowReceiptsAndEvent(t *testing.T) {
 				if ev["name"] != c {
 					continue
 				}
-				if ev["event"] == "reuse_shadow" || ev["event"] == "command" || ev["event"] == "command_result" {
+				if ev["event"] == "command" || ev["event"] == "command_result" {
 					t.Fatalf("reused check %s logged an execution event: %v", c, ev)
 				}
 			}

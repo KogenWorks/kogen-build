@@ -107,6 +107,7 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	}
 	if commitTree != pass.Tree {
 		b.recordPassedForTree(commitTree, pass.Checks)
+		b.recordLandedKeys(commitTree, pass.Checks)
 	}
 	approvalPath := project.ApprovalPath(b.Root, b.Slug)
 	var removalFailure error

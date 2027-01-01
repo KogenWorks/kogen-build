@@ -120,15 +120,13 @@ func (b *Attempt) recordBaseline(ctx context.Context) error {
 			return err
 		}
 		probe := shadow.probe(c)
-		if b.s.Getenv("KOGEN_BASELINE_REUSE") != "off" && probe.hit != nil && !b.reuseShadowOff() {
-			b.Run.Event(map[string]any{"event": "baseline_reuse_receipt", "name": c.Name,
-				"reuse_sha256": probe.key, "receipt": probe.hit.Log, "saved_wall_ms": probe.hit.WallMS})
-			b.CheckBaseline = append(b.CheckBaseline, verify.CommandResult{Name: c.Name, Command: c.Run})
-			when := isoTime(time.Now())
-			timings = append(timings, map[string]any{"name": c.Name, "started_at": when, "ended_at": when, "wall_ms": 0})
+		reuse := b.s.Getenv("KOGEN_BASELINE_REUSE") != "off"
+		useReceipt := reuse && probe.hit != nil && !b.reuseShadowOff()
+		if useReceipt && !probe.landed {
+			timings = append(timings, b.reuseBaselineReceipt(shadow, probe, c))
 			continue
 		}
-		if pointKnown && shadow != nil && b.s.Getenv("KOGEN_BASELINE_REUSE") != "off" {
+		if reuse && pointKnown && shadow != nil {
 			r, ok := b.hostLedgerFind(c, before.tree, before.envs[i], b.hostKeys.key(c.Run))
 			if !ok {
 				r, ok = findBase(c, before.envs[i])
@@ -138,9 +136,14 @@ func (b *Attempt) recordBaseline(ctx context.Context) error {
 				b.Run.Event(map[string]any{"event": "check_reuse", "name": c.Name, "command": c.Run, "key": r.Key,
 					"tree": r.Tree, "pass": b.Pass, "message": message})
 				b.s.Progress("kogen: " + message)
+				shadow.observeReused(probe, c.Name, b.hostLedgerPath(r.Key))
 				b.CheckBaseline = append(b.CheckBaseline, verify.CommandResult{Name: c.Name, Command: c.Run, Output: r.Output})
 				continue
 			}
+		}
+		if useReceipt {
+			timings = append(timings, b.reuseBaselineReceipt(shadow, probe, c))
+			continue
 		}
 		b.s.Progress(b.phaseProgress("kogen: checking " + c.Name + " before the Build changes anything"))
 		b.baselineRunning = &baselineRunning{name: c.Name, command: c.Run, started: time.Now()}
@@ -195,6 +198,15 @@ func (b *Attempt) recordBaseline(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (b *Attempt) reuseBaselineReceipt(shadow *baselineShadow, probe shadowProbe, c project.Check) map[string]any {
+	b.Run.Event(map[string]any{"event": "baseline_reuse_receipt", "name": c.Name,
+		"reuse_sha256": probe.key, "receipt": probe.hit.Log, "saved_wall_ms": probe.hit.WallMS})
+	shadow.observeReused(probe, c.Name, probe.hit.Log)
+	b.CheckBaseline = append(b.CheckBaseline, verify.CommandResult{Name: c.Name, Command: c.Run})
+	when := isoTime(time.Now())
+	return map[string]any{"name": c.Name, "started_at": when, "ended_at": when, "wall_ms": 0}
 }
 
 func (b *Attempt) baselineFailures() []verify.CommandResult {

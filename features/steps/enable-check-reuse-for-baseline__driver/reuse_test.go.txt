@@ -1,0 +1,66 @@
+package build
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+)
+
+func enableReuseShadowHit(t *testing.T, e *env, id string) {
+	t.Helper()
+	shadow := receiptAcceptanceOne(t, e.events(id), "reuse_shadow")
+	if shadow["would_reuse"] != true || shadow["agrees"] != true {
+		t.Fatalf("reuse_shadow got %v, want would_reuse=true agrees=true", shadow)
+	}
+}
+
+func enableReuseBaselineWallMS(t *testing.T, e *env, id string) float64 {
+	t.Helper()
+	wall, ok := receiptAcceptanceOne(t, e.events(id), "baseline_checks")["wall_ms"].(float64)
+	if !ok {
+		t.Fatal("baseline_checks has no wall_ms")
+	}
+	return wall
+}
+
+func TestEnableCheckReuseForBaseline(t *testing.T) {
+	t.Run("repeat", func(t *testing.T) {
+		e, _ := receiptAcceptanceFixture(t, receiptAcceptanceCommand)
+		receiptAcceptanceBuild(t, e, false)
+		second := receiptAcceptanceBuild(t, e, false)
+		receiptAcceptanceMarker(t, e, 1)
+		enableReuseShadowHit(t, e, second)
+	})
+	t.Run("landed", func(t *testing.T) {
+		e, tool := receiptAcceptanceFixture(t, receiptAcceptanceCommand)
+		receiptAcceptanceBuild(t, e, true)
+		receiptAcceptanceMarker(t, e, 1)
+		e.write(project.FeaturePath(testSlug), testFeature+"# the next Intent\n")
+		writeFile(t, filepath.Join(filepath.Dir(tool), "unrelated-program"), "#!/bin/sh\n", 0o755)
+		second := receiptAcceptanceBuild(t, e, false)
+		receiptAcceptanceMarker(t, e, 1)
+		enableReuseShadowHit(t, e, second)
+	})
+	t.Run("wall", func(t *testing.T) {
+		command := "/bin/sleep 2; " + receiptAcceptanceCommand
+		e, _ := receiptAcceptanceFixture(t, command)
+		first := receiptAcceptanceBuild(t, e, false)
+		second := receiptAcceptanceBuild(t, e, false)
+		receiptAcceptanceMarker(t, e, 1)
+		enableReuseShadowHit(t, e, second)
+		before, after := enableReuseBaselineWallMS(t, e, first), enableReuseBaselineWallMS(t, e, second)
+		if before < 2000 || after >= 2000 {
+			t.Fatalf("baseline wall_ms got %v then %v, want at least 2000 then less", before, after)
+		}
+		e.write("app.txt", "changed source\n")
+		e.run("git", "add", "app.txt")
+		e.run("git", "commit", "-qm", "change a tracked file")
+		third := receiptAcceptanceBuild(t, e, false)
+		receiptAcceptanceMarker(t, e, 2)
+		receiptAcceptanceRan(t, e.events(third), command, 0)
+		if shadow := receiptAcceptanceOne(t, e.events(third), "reuse_shadow"); shadow["would_reuse"] != false {
+			t.Fatalf("reuse_shadow after a changed input got %v, want would_reuse=false", shadow)
+		}
+	})
+}

@@ -60,14 +60,14 @@ func TestBaselinePerBaseEligibility(t *testing.T) {
 			t.Fatalf("reuse order: %v", hits)
 		}
 	}
-	// The first pass observed a miss for every check; both passes list every check in order.
+	// The first pass observed a miss for every check and the second a hit; both list every check in order.
 	shadow := eventsNamed(evs, "reuse_shadow")
-	if len(shadow) != len(checks) {
-		t.Fatalf("reuse_shadow events: %v", shadow)
+	if len(shadow) != 2*len(checks) {
+		t.Fatalf("reuse_shadow events: got %v, want one per check and pass", shadow)
 	}
-	for _, ev := range shadow {
-		if ev["would_reuse"] != false {
-			t.Fatalf("first pass hit a receipt: %v", ev)
+	for i, ev := range shadow {
+		if ev["would_reuse"] != (i >= len(checks)) || ev["agrees"] != true {
+			t.Fatalf("reuse_shadow %d: got %v, want a miss in the first pass and a hit in the second", i, ev)
 		}
 	}
 	bcs := eventsNamed(evs, "baseline_checks")
