@@ -23,9 +23,6 @@ var _ route.Steps[verify.Pass, Approved] = steps{}
 // repeated host or base failure; a pass that only restarts verification after a drifted review
 // is not. That restart does not run at all when the candidate tree is still the tree of the last green,
 // clean pass: it returns that pass and logs verify_skipped. A red pass goes back to the builder as its feedback, with the unmoved-failing-set notice when it applies.
-// After a builder round, the affected commands of the checks (project.Check.Affected) run first when the Build
-// has no declared stages: a red affected pass is that feedback and the whole gate does not run; a green one is
-// followed by the whole gate, which stays mandatory before review and commit.
 // A green builder pass with a kept capture of an approved picture goes back to the builder for the comparison
 // before review (design_comparison.go); a round that leaves that tree as it was gets the same pass, and
 // nothing runs again.
@@ -43,18 +40,6 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 	if builderPass && asked != nil {
 		if pass, feedback, answered, err := b.answerComparison(asked); err != nil || answered {
 			return pass, err == nil && feedback == "", feedback, err
-		}
-	}
-	if builderPass {
-		pass, feedback, red, err := b.affectedFirst(ctx)
-		if err != nil {
-			return verify.Pass{}, false, "", err
-		}
-		if b.repo.Head() != "" && b.repo.Head() != b.Start {
-			return s.Verify(ctx, false)
-		}
-		if red {
-			return pass, false, feedback, nil
 		}
 	}
 	if !builderPass {

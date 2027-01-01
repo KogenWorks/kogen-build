@@ -14,7 +14,7 @@ import (
 
 // affectedStageID names the pass of the checks' affected commands: an ordinary stage pass of
 // verification (verifyStage) over the `affected:` commands of the project's checks, run before
-// the whole gate of a builder pass. It exists only for a Build with no declared stages.
+// the whole gate of a verification pass. It exists only for a Build with no declared stages.
 const affectedStageID = "affected"
 
 // affectedCommands are the affected commands of the checks, in configured order.
@@ -28,28 +28,31 @@ func affectedCommands(checks []project.Check) []string {
 	return out
 }
 
-// affectedFirst runs the affected commands of the checks after a builder round, before the whole
-// gate. It returns the red pass and the feedback for the builder when they fail (ran and red);
-// a green pass, a Build with declared stages or allowed protected edits, and a project whose
-// checks have no affected command, leave the whole gate to run as before.
-func (b *Attempt) affectedFirst(ctx context.Context) (pass verify.Pass, feedback string, red bool, err error) {
+// affectedRed runs the affected commands of the checks before the whole gate. It returns the red
+// pass when they fail, which is the pass of the Build's verification and stops the whole gate from
+// running; it returns nil when they pass, or when they do not apply (declared stages, allowed
+// protected edits, no affected command, or an unsafe affected run).
+func (b *Attempt) affectedRed(ctx context.Context) (*verify.Pass, error) {
 	if b.StageProgress != nil || len(b.StagePlan) != 0 || len(b.AllowedProtected) > 0 {
-		return verify.Pass{}, "", false, nil
+		return nil, nil
 	}
-	commands := affectedCommands(b.Config.Checks)
+	preFailing := b.outOfScopePreFailing()
+	commands := affectedCommands(slices.DeleteFunc(slices.Clone(b.Config.Checks), func(c project.Check) bool {
+		return slices.Contains(preFailing, c.Name)
+	}))
 	if len(commands) == 0 {
-		return verify.Pass{}, "", false, nil
+		return nil, nil
 	}
 	if why, err := b.affectedUnsafe(); err != nil {
-		return verify.Pass{}, "", false, err
+		return nil, err
 	} else if why != "" {
 		b.s.Progress("kogen: affected checks skipped, the whole gate runs: " + why)
-		return verify.Pass{}, "", false, nil
+		return nil, nil
 	}
 	b.s.Progress(fmt.Sprintf("kogen: affected checks (%d) before the whole gate", len(commands)))
-	pass, err = b.verifyStage(ctx, stageDef{ID: affectedStageID, Checks: slices.Clone(commands)})
+	pass, err := b.verifyStage(ctx, stageDef{ID: affectedStageID, Checks: commands})
 	if err != nil {
-		return verify.Pass{}, "", false, err
+		return nil, err
 	}
 	b.Run.Event(map[string]any{
 		"event": "affected_pass", "pass": pass.N, "tree": pass.Tree, "green": pass.Green,
@@ -57,25 +60,10 @@ func (b *Attempt) affectedFirst(ctx context.Context) (pass verify.Pass, feedback
 	})
 	if pass.Green {
 		b.s.Progress("kogen: affected checks passed; running the whole gate")
-		return pass, "", false, nil
+		return nil, nil
 	}
 	b.s.Progress("kogen: affected checks failed; the whole gate was not run")
-	// A red affected pass is handled as a red pass of the whole gate would be.
-	if err := b.hostOrBaseStop(pass); err != nil {
-		return verify.Pass{}, "", false, err
-	}
-	if b.ext != nil {
-		if err := b.externalStalled("", pass); err != nil {
-			return verify.Pass{}, "", false, err
-		}
-	}
-	if err := b.repeatedFailure("", pass); err != nil {
-		return verify.Pass{}, "", false, err
-	}
-	b.remember("", pass)
-	notice := b.unmovedNotice("", pass)
-	b.Repairs++
-	return pass, withNotice(notice, b.PassFeedback(pass, "finish")), true, nil
+	return &pass, nil
 }
 
 // affectedUnsafe says why the affected commands cannot stand in for this round's whole gate:

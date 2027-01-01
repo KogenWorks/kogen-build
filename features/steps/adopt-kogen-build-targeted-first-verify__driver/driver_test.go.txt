@@ -1,0 +1,55 @@
+package build
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+)
+
+func TestAdoptTargetedFirstDriver(t *testing.T) {
+	writing := func(e *env, content string) handler {
+		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content})
+	}
+	reviewerWriting := func(e *env, content string) handler {
+		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content},
+			"submit_review", map[string]any{"verdict": "approve", "findings": []any{}})
+	}
+	observe := func(name, targeted, full string, reviewed bool, script func(e *env)) {
+		t.Run(name, func(t *testing.T) {
+			e, log := reuseEnv(t, project.Check{
+				Name:     "unit",
+				Run:      `echo full >> "$KBO_LOG"; ` + full,
+				Affected: `echo targeted >> "$KBO_LOG"; ` + targeted,
+			})
+			script(e)
+			start := e.head()
+			if reviewed {
+				e.reviewed()
+			} else {
+				e.build()
+			}
+			line, err := json.Marshal(map[string]any{
+				"name": name, "executions": executionsOf(t, log), "commits": e.gitOut("rev-list", "--count", start+"..HEAD"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Printf("KBTFV %s\n", line)
+		})
+	}
+	notBroken := `! grep -qx broken app.txt`
+	observe("builder-targeted-red", notBroken, ":", false, func(e *env) {
+		e.prov.then(writing(e, "broken\n"), writing(e, "repaired\n"))
+	})
+	observe("reviewer-targeted-red", notBroken, ":", true, func(e *env) {
+		e.prov.then(writing(e, "candidate\n"), reviewerWriting(e, "broken\n"), reviewerWriting(e, "repaired\n"))
+	})
+	observe("full-green", ":", notBroken, false, func(e *env) {
+		e.prov.then(writing(e, "candidate\n"))
+	})
+	observe("full-red", ":", notBroken, false, func(e *env) {
+		e.prov.then(writing(e, "broken\n"), refused())
+	})
+}

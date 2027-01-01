@@ -893,6 +893,12 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 			return *green, nil
 		}
 	}
+	if red, err := b.affectedRed(ctx); err != nil {
+		return verify.Pass{}, err
+	} else if red != nil {
+		b.LastPass = red
+		return *red, b.Track()
+	}
 	models, err := maintainedModels(b.Root)
 	if err != nil {
 		return verify.Pass{}, err

@@ -31,9 +31,7 @@ func TestAffectedChecksRunBeforeTheWholeGateOfABuilderRound(t *testing.T) {
 		e.build()
 		id := e.onlyRun()
 		eq(t, "outcome", e.result(id)["outcome"], any("landed"))
-		// The baseline runs the whole command, each builder turn runs the whole command, and the affected command stops
-		// round 1 and passes in round 2, which then runs the whole gate.
-		eq(t, "executions", executionsOf(t, log), []string{"full", "full", "affected", "full", "affected"})
+		eq(t, "executions", executionsOf(t, log), []string{"full", "affected", "affected", "full"})
 		reqs := e.prov.requests()
 		if len(reqs) < 2 {
 			t.Fatalf("requests %d", len(reqs))
@@ -60,7 +58,7 @@ func TestAffectedChecksRunBeforeTheWholeGateOfABuilderRound(t *testing.T) {
 		e.build()
 		id := e.onlyRun()
 		eq(t, "outcome", e.result(id)["outcome"], any("landed"))
-		eq(t, "executions", executionsOf(t, log), []string{"full", "full", "affected"})
+		eq(t, "executions", executionsOf(t, log), []string{"full", "affected", "full"})
 		affected := eventsNamed(e.events(id), "affected_pass")
 		if len(affected) != 1 || affected[0]["green"] != true {
 			t.Fatalf("affected_pass events: %v", affected)
@@ -95,9 +93,9 @@ func TestAffectedChecksAreLeftToDeclaredStages(t *testing.T) {
 	b := &Attempt{}
 	b.Config = &project.Config{Checks: affectedChecks()}
 	b.StagePlan = []stageDef{{ID: "one", Checks: []string{"true"}}}
-	_, feedback, red, err := b.affectedFirst(context.Background())
-	if err != nil || red || feedback != "" {
-		t.Fatalf("a Build with declared stages ran affected checks: red %v feedback %q err %v", red, feedback, err)
+	red, err := b.affectedRed(context.Background())
+	if err != nil || red != nil {
+		t.Fatalf("a Build with declared stages ran affected checks: red %v err %v", red, err)
 	}
 }
 
