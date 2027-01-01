@@ -81,7 +81,7 @@ func TestStandaloneBuildEvidence(t *testing.T) {
 			if result.Tree != doc["candidate"] || len(result.Checks) != 2 || !reflect.DeepEqual(any(result.Checks), pass["checks"]) {
 				t.Fatalf("result %s checkpoint checks %v", stdout, pass["checks"])
 			}
-			if !stopped && (result.Exit != 0 || result.Tree != e.gitOut("rev-parse", "HEAD^{tree}") || e.jsonFile(e.runPath(id, "review-1.json"))["verdict"] != "approve") {
+			if !stopped && (result.Exit != 0 || strippedTree(t, e, result.Tree) != e.gitOut("rev-parse", "HEAD^{tree}") || e.jsonFile(e.runPath(id, "review-1.json"))["verdict"] != "approve") {
 				t.Fatalf("not landed: %s", stdout)
 			}
 			if stopped && result.Exit == 0 {

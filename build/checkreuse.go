@@ -113,6 +113,29 @@ func (b *Attempt) recordPassed(p checkPoint, results []verify.CommandResult) {
 	}
 }
 
+func (b *Attempt) recordPassedForTree(tree string, results []verify.CommandResult) {
+	if tree == "" || len(b.Config.Checks) == 0 {
+		return
+	}
+	toolchain := toolchainIdentity(b.commandEnv())
+	envs := make([]string, len(b.Config.Checks))
+	for i, c := range b.Config.Checks {
+		envs[i] = checkEnvironment(toolchain, c)
+	}
+	p := checkPoint{tree: tree, envs: envs}
+	snapshot := b.hostKeyer(tree)
+	for _, r := range results {
+		if r.Status != 0 {
+			continue
+		}
+		for i, c := range b.Config.Checks {
+			if c.Name == r.Name && c.Run == r.Command && !b.readsOwnIntent(c) {
+				b.hostLedgerWrite(b.ledgerRecord(c, p, i, r.Output), snapshot(c.Run))
+			}
+		}
+	}
+}
+
 // reuseDecision is what a whole-Intent pass decided before it ran: the point it was decided at,
 // the required configured indices in configured order, the checks reused (by configured index)
 // and the checks to run, targeted first.

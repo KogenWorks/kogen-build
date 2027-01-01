@@ -197,7 +197,7 @@ func TestDesignComparisonBeforeReview(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("got %d design_comparison events, want 1", len(events))
 	}
-	eq(t, "compared tree", events[0]["tree"], any(r.e.gitOut("rev-parse", "HEAD^{tree}")))
+	eq(t, "compared tree", strippedTree(t, r.e, events[0]["tree"].(string)), r.e.gitOut("rev-parse", "HEAD^{tree}"))
 }
 
 func TestDesignComparisonRoundThatEditsIsVerifiedAndComparedAgain(t *testing.T) {
@@ -350,7 +350,7 @@ func TestDesignComparisonLimitsGreenTrees(t *testing.T) {
 	if len(limit) != 1 {
 		t.Fatalf("got %d design_comparison_limit events, want 1", len(limit))
 	}
-	eq(t, "the tree that went to Review", limit[0]["tree"], any(r.e.gitOut("rev-parse", "HEAD^{tree}")))
+	eq(t, "the tree that went to Review", strippedTree(t, r.e, limit[0]["tree"].(string)), r.e.gitOut("rev-parse", "HEAD^{tree}"))
 }
 
 func TestDesignComparisonNeedsImages(t *testing.T) {

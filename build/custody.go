@@ -168,7 +168,8 @@ func custodyLanded(repo *git.Repo, st *State) bool {
 		parent, err1 = st.Start, nil
 	}
 	tree, err2 := repo.Resolve(commit + "^{tree}")
-	return err1 == nil && err2 == nil && parent == st.Start && tree == st.LastPass.Tree &&
+	commitTree, err3 := treeWithoutIntentDir(repo, st.LastPass.Tree, st.Slug)
+	return err1 == nil && err2 == nil && err3 == nil && parent == st.Start && tree == commitTree &&
 		st.LastReview.Tree == st.LastPass.Tree && st.LastPass.Green
 }
 

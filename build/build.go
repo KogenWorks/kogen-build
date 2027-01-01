@@ -89,8 +89,9 @@ type Attempt struct {
 	// a stop interrupted (baseline.go). Neither is persisted.
 	baselineRunning *baselineRunning
 	hostKeys        struct { // the Verification reuse keys of the last tree the host ledger asked about
-		tree string
-		key  func(string) string
+		tree  string
+		key   func(string) string
+		cache map[string]func(string) string
 	}
 	baselineStop map[string]any
 	// approved holds the approved bytes of every baseline file for the one restore of an

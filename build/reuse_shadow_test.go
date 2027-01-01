@@ -49,9 +49,11 @@ func shadowReceipts(t *testing.T, e *env) []reuseReceipt {
 // of it still runs.
 func TestReuseShadowTakesOneSnapshotPerBaseline(t *testing.T) {
 	calls := 0
+	seen := map[string]int{}
 	old := newReuseSnapshot
 	newReuseSnapshot = func(s *sys.Session, tools verify.Tools, tree, dir string) verify.ReuseSnapshot {
 		calls++
+		seen[tree]++
 		return old(s, tools, tree, dir)
 	}
 	t.Cleanup(func() { newReuseSnapshot = old })
@@ -63,8 +65,8 @@ func TestReuseShadowTakesOneSnapshotPerBaseline(t *testing.T) {
 	e.prov.then(prose("done"))
 	e.build()
 	id := e.onlyRun()
-	if calls < 1 || calls > 2 {
-		t.Fatalf("Verification snapshots computed = %d, want at most one per distinct tree (2) for a baseline of three checks", calls)
+	if calls < 1 || calls != len(seen) {
+		t.Fatalf("Verification snapshots computed = %d (%d distinct trees), want at most one per distinct tree", calls, len(seen))
 	}
 	if got := len(reuseShadowEventsOf(e, id, "reuse_shadow")); got != 3 {
 		t.Fatalf("reuse_shadow events = %d, want one per check", got)

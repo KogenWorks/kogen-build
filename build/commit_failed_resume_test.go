@@ -79,7 +79,7 @@ func TestADefinitelyFailedCommitIsCheckpointedAsResumableAndResumeCommitsOnly(t 
 	contains(t, "stdout", out, "landed fixture ")
 	eq(t, "requests", e.prov.count(), requests)
 	eq(t, "commits", e.gitOut("rev-list", "--count", start+"..HEAD"), "1")
-	eq(t, "committed tree", e.gitOut("rev-parse", "HEAD^{tree}"), strings.TrimSpace(e.gitOut("rev-parse", tree+"^{tree}")))
+	eq(t, "committed tree", e.gitOut("rev-parse", "HEAD^{tree}"), strippedTree(t, e, strings.TrimSpace(e.gitOut("rev-parse", tree+"^{tree}"))))
 	res := e.result(child)
 	eq(t, "outcome", res["outcome"], any("landed"))
 	eq(t, "resumed_from", res["resumed_from"], any(id))
@@ -212,6 +212,6 @@ func TestAllowedEditCommitResumeKeepsTheVerifiedProtectedTree(t *testing.T) {
 		t.Fatalf("resume exit %d: %s", r.exit, r.shown())
 	}
 	eq(t, "no additional requests", f.count(), requests)
-	eq(t, "verified tree", e.gitOut("rev-parse", "HEAD^{tree}"), outcome.Tree)
+	eq(t, "verified tree", e.gitOut("rev-parse", "HEAD^{tree}"), strippedTree(t, e, outcome.Tree))
 	eq(t, "allowed edit", e.run("git", "show", "HEAD:"+project.ConfigPath), after)
 }

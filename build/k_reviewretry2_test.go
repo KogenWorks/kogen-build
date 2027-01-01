@@ -299,11 +299,11 @@ func TestKReviewRetry2DiscardEdits(t *testing.T) {
 
 		// The landed commit is exactly the verified repair: modification, deletion and addition.
 		eq(t, "commits", e.commitsSince(start), "1")
-		eq(t, "committed tree", e.gitOut("rev-parse", "HEAD^{tree}"), retries[0]["tree"].(string))
+		eq(t, "committed tree", e.gitOut("rev-parse", "HEAD^{tree}"), strippedTree(t, e, retries[0]["tree"].(string)))
 		eq(t, "committed app.txt", e.gitOut("show", "HEAD:app.txt"), "reviewer edit")
 		eq(t, "committed notes.txt", e.gitOut("show", "HEAD:notes.txt"), "reviewer-added-note")
 		lacks(t, "the tracked deletion landed", e.gitOut("ls-tree", "--name-only", "HEAD"), "README.md")
-		eq(t, "status", e.gitOut("status", "--porcelain"), "")
+		eq(t, "status", e.gitOut("status", "--porcelain"), "?? .kogen/intents/")
 		eq(t, "passes: the repair was verified", e.result(id)["passes"], any(float64(2)))
 		eq(t, "reviews", e.result(id)["reviews"], any(float64(2)))
 	})

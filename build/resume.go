@@ -186,7 +186,8 @@ func resumePreflight(ctx context.Context, s *sys.Session, in ResumeInput, repo *
 			parent, err1 = b.Start, nil
 		}
 		tree, err2 := repo.Resolve(c.Commit + "^{tree}")
-		if err1 != nil || err2 != nil || parent != b.Start || tree != b.LastPass.Tree ||
+		commitTree, err3 := treeWithoutIntentDirEnv(repo, b.LastPass.Tree, b.Slug, evidence.gitEnv)
+		if err1 != nil || err2 != nil || err3 != nil || parent != b.Start || tree != commitTree ||
 			b.LastReview.Tree != b.LastPass.Tree || !b.LastPass.Green {
 			return refuse(id, "already-landed commit provenance changed", "")
 		}

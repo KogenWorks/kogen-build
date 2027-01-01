@@ -70,7 +70,11 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	if err != nil {
 		return false, err
 	}
-	alreadyPresent := tree == headTree
+	commitTree, err := treeWithoutIntentDir(b.repo, pass.Tree, b.Slug)
+	if err != nil {
+		return false, err
+	}
+	alreadyPresent := commitTree == headTree
 	commit := b.Start
 	if !alreadyPresent {
 		if err := b.checkReplayEvidence(ctx, pass.Tree); err != nil {
@@ -85,9 +89,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 		if err := b.facts.update(b, "committing", ""); err != nil {
 			return false, err
 		}
-		b.Run.Event(map[string]any{"event": "commit", "tree": pass.Tree})
+		b.Run.Event(map[string]any{"event": "commit", "tree": commitTree})
 		commit, err = b.repo.Commit(b.s, git.CommitSpec{
-			Tree: pass.Tree, Start: b.Start, Title: b.intent.Title, Slug: b.Slug,
+			Tree: commitTree, Start: b.Start, Title: b.intent.Title, Slug: b.Slug,
 			MessageFile: filepath.Join(b.Run.Dir, "commit-message.txt"),
 		})
 		if err != nil {
@@ -100,6 +104,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 			}
 			return false, err
 		}
+	}
+	if commitTree != pass.Tree {
+		b.recordPassedForTree(commitTree, pass.Checks)
 	}
 	approvalPath := project.ApprovalPath(b.Root, b.Slug)
 	var removalFailure error

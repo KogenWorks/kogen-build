@@ -208,6 +208,7 @@ func (sh *baselineShadow) snapshot(tree string) verify.ReuseSnapshot {
 	}
 	s := newReuseSnapshot(sh.b.s, sh.b.deps.Tools, tree, sh.b.Root)
 	sh.snaps[tree] = s
+	sh.b.cacheHostKey(tree, s.Key)
 	return s
 }
 
@@ -267,10 +268,20 @@ func (sh *baselineShadow) probe(c project.Check) shadowProbe {
 		return shadowProbe{}
 	}
 	p := shadowProbe{key: sh.keyFor(c)}
-	for i := len(sh.receipts) - 1; i >= 0; i-- {
-		if r := sh.receipts[i]; r.Key == p.key && r.Status == 0 {
-			p.hit = &sh.receipts[i]
-			break
+	find := func(key string) *reuseReceipt {
+		for i := len(sh.receipts) - 1; i >= 0; i-- {
+			if r := sh.receipts[i]; r.Key == key && r.Status == 0 {
+				return &sh.receipts[i]
+			}
+		}
+		return nil
+	}
+	p.hit = find(p.key)
+	if p.hit == nil && sh.without != "" && !sh.b.readsOwnIntent(c) {
+		if whole := sh.wholeKey(c.Run); whole != p.key {
+			if hit := find(whole); hit != nil {
+				p.key, p.hit = whole, hit
+			}
 		}
 	}
 	return p

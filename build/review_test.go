@@ -186,7 +186,7 @@ func TestTheReviewerApprovesUnchangedCodeWithoutRepairs(t *testing.T) {
 	review := e.jsonFile(e.runPath(id, "review-1.json"))
 	eq(t, "model", review["model"], any(project.DefaultModels()["review"].Model))
 	eq(t, "verdict", review["verdict"], any("approve"))
-	eq(t, "tree", review["tree"], any(e.gitOut("rev-parse", "HEAD^{tree}")))
+	eq(t, "tree", strippedTree(t, e, review["tree"].(string)), e.gitOut("rev-parse", "HEAD^{tree}"))
 	if attempts := review["attempts"].([]any); len(attempts) != 1 || attempts[0].(map[string]any)["verdict"] != "approve" {
 		t.Fatalf("attempts %v", attempts)
 	}
@@ -216,7 +216,7 @@ func TestAReviewerRepairIsVerifiedAndCommittedWithoutReturningToTheBuilder(t *te
 	eq(t, "reviews", res["reviews"], any(float64(1)))
 	eq(t, "requests", f.count(), 2)
 	review := e.jsonFile(e.runPath(id, "review-1.json"))
-	eq(t, "approved tree", review["tree"], any(e.gitOut("rev-parse", "HEAD^{tree}")))
+	eq(t, "approved tree", strippedTree(t, e, review["tree"].(string)), e.gitOut("rev-parse", "HEAD^{tree}"))
 	passes := eventsNamed(e.events(id), "pass")
 	if len(passes) != 2 || passes[1]["green"] != true {
 		t.Fatalf("passes %v", passes)
@@ -1095,7 +1095,7 @@ func TestLargeSourceIsDeliveredAsPinnedPartsAndMustBeReadBeforeApproval(t *testi
 		t.Fatalf("exit %d\n%s\n%s", a.exit, a.shown(), a.errs)
 	}
 	id := e.onlyRun()
-	tree := e.gitOut("rev-parse", "HEAD^{tree}")
+	tree := e.jsonFile(e.runPath(id, "review-1.json"))["tree"].(string)
 	parts := pinnedPartFiles(e.root, 1)
 	if len(parts) < 20 {
 		t.Fatalf("%d parts", len(parts))

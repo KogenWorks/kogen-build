@@ -44,11 +44,16 @@ func TestBuildLandsOneCommitWithTheIntentTrailer(t *testing.T) {
 	if e.read("app.txt") != "candidate\n" || e.gitOut("show", "HEAD:app.txt") != "candidate" {
 		t.Fatal("candidate is not committed")
 	}
-	for _, p := range []string{project.IntentMDPath(testSlug), project.FeaturePath(testSlug), stepsFile} {
-		e.gitOut("show", "HEAD:"+p)
+	e.gitOut("show", "HEAD:"+stepsFile)
+	headFiles := e.gitOut("ls-tree", "-r", "--name-only", "HEAD")
+	for _, p := range []string{project.IntentMDPath(testSlug), project.FeaturePath(testSlug)} {
+		lacks(t, "HEAD", headFiles, p)
+		if _, err := os.Stat(filepath.Join(e.root, p)); err != nil {
+			t.Fatalf("%s missing on disk: %v", p, err)
+		}
 	}
-	if e.gitOut("status", "--porcelain") != "" {
-		t.Fatalf("checkout is not clean: %s", e.gitOut("status", "--porcelain"))
+	if got := e.gitOut("status", "--porcelain"); got != "?? .kogen/intents/" {
+		t.Fatalf("status = %q, want %q", got, "?? .kogen/intents/")
 	}
 	if _, err := os.Stat(project.ApprovalPath(e.root, testSlug)); !os.IsNotExist(err) {
 		t.Fatal("the approval of a landed Build must be removed")

@@ -70,7 +70,7 @@ func TestMovedBaseResumeContinuesOnTheNewDestination(t *testing.T) {
 		t.Fatalf("exit %d err %v\n%s", r.exit, r.err, r.shown())
 	}
 	eq(t, "head parent", e.gitOut("rev-parse", "HEAD^"), dest)
-	eq(t, "head tree", e.gitOut("rev-parse", "HEAD^{tree}"), rebased)
+	eq(t, "head tree", e.gitOut("rev-parse", "HEAD^{tree}"), strippedTree(t, e, rebased))
 	child := continuationRun(e, id)
 	res := e.result(child)
 	eq(t, "outcome", res["outcome"], any("landed"))
@@ -259,7 +259,7 @@ func TestMovedBaseUsesCheckedOutBranch(t *testing.T) {
 	}
 	eq(t, "branch", e.run("git", "branch", "--show-current"), "topic\n")
 	eq(t, "parent", e.gitOut("rev-parse", "HEAD^"), dest)
-	eq(t, "tree", e.gitOut("rev-parse", "HEAD^{tree}"), rebased)
+	eq(t, "tree", e.gitOut("rev-parse", "HEAD^{tree}"), strippedTree(t, e, rebased))
 	if len(outcome.Checks) != 0 {
 		t.Fatalf("expected no configured checks: %+v", outcome.Checks)
 	}

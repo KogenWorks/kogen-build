@@ -1,0 +1,40 @@
+{
+  "correct": {
+    "files": {
+      "build/snapshot.go": {
+        "patch": "--- a/build/snapshot.go\n+++ b/build/snapshot.go\n@@ -6,6 +6,7 @@\n \t\"sync\"\n \n \t\"github.com/KogenAI/kogen-coordinator/git\"\n+\t\"github.com/KogenAI/kogen-coordinator/project\"\n \t\"github.com/KogenAI/kogen-loop/sys\"\n )\n \n@@ -90,3 +91,21 @@\n \t}\n \treturn true\n }\n+\n+func treeWithoutIntentDir(repo *git.Repo, tree, slug string) (string, error) {\n+\tif slug == \"\" {\n+\t\treturn tree, nil\n+\t}\n+\tindex := sys.TmpPath(\"kogen-index\")\n+\tdefer os.Remove(index)\n+\tenv := []string{\"GIT_INDEX_FILE=\" + index}\n+\tif _, err := repo.OKEnv(env, \"read-tree\", tree); err != nil {\n+\t\treturn \"\", err\n+\t}\n+\tintentDir := project.IntentDir(slug)\n+\tif _, err := repo.OKEnv(env, \"rm\", \"-r\", \"--cached\", \"--ignore-unmatch\", \"--\", intentDir); err != nil {\n+\t\treturn \"\", err\n+\t}\n+\tout, err := repo.OKEnv(env, \"write-tree\")\n+\treturn strings.TrimSpace(out), err\n+}\n"
+      },
+      "build/commit.go": {
+        "patch": "--- a/build/commit.go\n+++ b/build/commit.go\n@@ -66,11 +66,15 @@\n \tif err != nil {\n \t\treturn false, err\n \t}\n+\tcommitTree, err := treeWithoutIntentDir(b.repo, pass.Tree, b.Slug)\n+\tif err != nil {\n+\t\treturn false, err\n+\t}\n \theadTree, err := b.repo.Resolve(b.Start + \"^{tree}\")\n \tif err != nil {\n \t\treturn false, err\n \t}\n-\talreadyPresent := tree == headTree\n+\talreadyPresent := commitTree == headTree\n \tcommit := b.Start\n \tif !alreadyPresent {\n \t\tif err := b.checkReplayEvidence(ctx, pass.Tree); err != nil {\n@@ -85,9 +89,9 @@\n \t\tif err := b.facts.update(b, \"committing\", \"\"); err != nil {\n \t\t\treturn false, err\n \t\t}\n-\t\tb.Run.Event(map[string]any{\"event\": \"commit\", \"tree\": pass.Tree})\n+\t\tb.Run.Event(map[string]any{\"event\": \"commit\", \"tree\": commitTree})\n \t\tcommit, err = b.repo.Commit(b.s, git.CommitSpec{\n-\t\t\tTree: pass.Tree, Start: b.Start, Title: b.intent.Title, Slug: b.Slug,\n+\t\t\tTree: commitTree, Start: b.Start, Title: b.intent.Title, Slug: b.Slug,\n \t\t\tMessageFile: filepath.Join(b.Run.Dir, \"commit-message.txt\"),\n \t\t})\n \t\tif err != nil {\n"
+      },
+      "build/resume.go": {
+        "patch": "--- a/build/resume.go\n+++ b/build/resume.go\n@@ -186,7 +186,8 @@\n \t\t\tparent, err1 = b.Start, nil\n \t\t}\n \t\ttree, err2 := repo.Resolve(c.Commit + \"^{tree}\")\n-\t\tif err1 != nil || err2 != nil || parent != b.Start || tree != b.LastPass.Tree ||\n+\t\texpectedTree, err3 := treeWithoutIntentDir(repo, b.LastPass.Tree, b.Slug)\n+\t\tif err1 != nil || err2 != nil || err3 != nil || parent != b.Start || tree != expectedTree ||\n \t\t\tb.LastReview.Tree != b.LastPass.Tree || !b.LastPass.Green {\n \t\t\treturn refuse(id, \"already-landed commit provenance changed\", \"\")\n \t\t}\n"
+      },
+      "build/custody.go": {
+        "patch": "--- a/build/custody.go\n+++ b/build/custody.go\n@@ -168,7 +168,8 @@\n \t\tparent, err1 = st.Start, nil\n \t}\n \ttree, err2 := repo.Resolve(commit + \"^{tree}\")\n-\treturn err1 == nil && err2 == nil && parent == st.Start && tree == st.LastPass.Tree &&\n+\texpectedTree, err3 := treeWithoutIntentDir(repo, st.LastPass.Tree, st.Slug)\n+\treturn err1 == nil && err2 == nil && err3 == nil && parent == st.Start && tree == expectedTree &&\n \t\tst.LastReview.Tree == st.LastPass.Tree && st.LastPass.Green\n }\n \n"
+      }
+    }
+  },
+  "wrong": [
+    {
+      "name": "commit includes intent directory",
+      "scenario": "Build commits product changes without the intent directory",
+      "step": "Then stop-committing-intent-dir: the committed tree excludes the intent directory and keeps its files on disk",
+      "files": {
+        "build/commit.go": {
+          "patch": "--- a/build/commit.go\n+++ b/build/commit.go\n@@ -89,9 +89,9 @@\n \t\tif err := b.facts.update(b, \"committing\", \"\"); err != nil {\n \t\t\treturn false, err\n \t\t}\n-\t\tb.Run.Event(map[string]any{\"event\": \"commit\", \"tree\": commitTree})\n+\t\tb.Run.Event(map[string]any{\"event\": \"commit\", \"tree\": pass.Tree})\n \t\tcommit, err = b.repo.Commit(b.s, git.CommitSpec{\n-\t\t\tTree: commitTree, Start: b.Start, Title: b.intent.Title, Slug: b.Slug,\n+\t\t\tTree: pass.Tree, Start: b.Start, Title: b.intent.Title, Slug: b.Slug,\n \t\t\tMessageFile: filepath.Join(b.Run.Dir, \"commit-message.txt\"),\n \t\t})\n \t\tif err != nil {\n"
+        }
+      }
+    },
+    {
+      "name": "only intent changes creates an empty commit",
+      "scenario": "Build with only intent directory changes creates no commit",
+      "step": "Then stop-committing-intent-dir: HEAD is unchanged and the outcome is already_present",
+      "files": {
+        "build/commit.go": {
+          "patch": "--- a/build/commit.go\n+++ b/build/commit.go\n@@ -74,7 +74,7 @@\n \tif err != nil {\n \t\treturn false, err\n \t}\n-\talreadyPresent := commitTree == headTree\n+\talreadyPresent := tree == headTree\n \tcommit := b.Start\n \tif !alreadyPresent {\n \t\tif err := b.checkReplayEvidence(ctx, pass.Tree); err != nil {\n"
+        }
+      }
+    }
+  ]
+}

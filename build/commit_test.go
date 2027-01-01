@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-coordinator/project"
 )
 
@@ -131,6 +132,15 @@ func TestAHookThatEditsTheCommitIsUndoneAndTheIndexRestored(t *testing.T) {
 	eq(t, "outcome", e.result(e.onlyRun())["outcome"], any("hook_changed_commit"))
 }
 
+func strippedTree(t *testing.T, e *env, tree string) string {
+	t.Helper()
+	out, err := treeWithoutIntentDir(git.New(e.root, e.git), tree, testSlug)
+	if err != nil {
+		t.Fatalf("treeWithoutIntentDir(%s): %v", tree, err)
+	}
+	return out
+}
+
 func TestOtherIntentsStayOutOfTheCandidateAndTheCommit(t *testing.T) {
 	t.Parallel()
 	// ExUnit: test/integration/build_boundaries_test.exs: VER-10/GIT-4 excludes new siblings in another uncommitted Intent folder
@@ -146,7 +156,12 @@ func TestOtherIntentsStayOutOfTheCandidateAndTheCommit(t *testing.T) {
 	}
 	files := e.gitOut("ls-tree", "-r", "--name-only", "HEAD")
 	lacks(t, "commit", files, ".kogen/intents/staged")
-	contains(t, "commit", files, ".kogen/intents/fixture/intent.md")
+	lacks(t, "commit", files, ".kogen/intents/fixture")
+	for _, p := range []string{"intent.md", "acceptance.feature"} {
+		if _, err := os.Stat(filepath.Join(e.root, ".kogen/intents/fixture", p)); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+	}
 	for _, p := range []string{"draft.md", "notes.md", "late.md"} {
 		if _, err := os.Stat(filepath.Join(e.root, ".kogen/intents/staged", p)); err != nil {
 			t.Fatalf("%s: %v", p, err)

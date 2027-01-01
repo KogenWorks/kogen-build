@@ -13,12 +13,24 @@ func (b *Attempt) hostLedgerPath(key string) string {
 	return verify.HostCheckLedgerPath(b.s.Getenv("HOME"), b.Root, key)
 }
 
+func (b *Attempt) cacheHostKey(tree string, key func(string) string) {
+	if b.hostKeys.cache == nil {
+		b.hostKeys.cache = map[string]func(string) string{}
+	}
+	b.hostKeys.cache[tree] = key
+	b.hostKeys.tree, b.hostKeys.key = tree, key
+}
+
 func (b *Attempt) hostKeyer(tree string) func(command string) string {
 	if tree == "" || b.s.Getenv("KOGEN_BASELINE_REUSE") == "off" || b.reuseShadowOff() {
 		return func(string) string { return "" }
 	}
 	if b.hostKeys.tree != tree {
-		b.hostKeys.tree, b.hostKeys.key = tree, newReuseSnapshot(b.s, b.deps.Tools, tree, b.Root).Key
+		if key, ok := b.hostKeys.cache[tree]; ok {
+			b.hostKeys.tree, b.hostKeys.key = tree, key
+		} else {
+			b.cacheHostKey(tree, newReuseSnapshot(b.s, b.deps.Tools, tree, b.Root).Key)
+		}
 	}
 	return b.hostKeys.key
 }

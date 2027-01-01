@@ -163,7 +163,7 @@ func TestAllowedHistoryEdit(t *testing.T) {
 			if r.exit != 0 || e.head() == start || len(f.reviewRequests()) == 0 || len(out.Checks) == 0 {
 				t.Fatalf("got %d %s want verified reviewed commit", r.exit, r.shown())
 			}
-			eq(t, "verified tree", e.gitOut("rev-parse", "HEAD^{tree}"), out.Tree)
+			eq(t, "verified tree", e.gitOut("rev-parse", "HEAD^{tree}"), strippedTree(t, e, out.Tree))
 			eq(t, "allowed edit", e.run("git", "show", "HEAD:"+p), "Feature: edited\n")
 			eq(t, "retained steps", e.run("git", "show", "HEAD:features/steps/other__steps.js"), "// other steps\n")
 		})

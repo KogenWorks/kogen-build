@@ -437,6 +437,25 @@ func (f *buildFixture) git(args ...string) string {
 
 func (f *buildFixture) head() string { return f.git("rev-parse", "HEAD") }
 
+func (f *buildFixture) strippedTree(tree, slug string) string {
+	f.t.Helper()
+	index := filepath.Join(f.t.TempDir(), "index")
+	env := append(append([]string{}, f.gitEnv...), "GIT_INDEX_FILE="+index)
+	run := func(args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = f.root
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			f.t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("read-tree", tree)
+	run("rm", "-r", "--cached", "--ignore-unmatch", "--", ".kogen/intents/"+slug)
+	return run("write-tree")
+}
+
 func (f *buildFixture) approve(slug string, allowed ...project.ProtectedEdit) {
 	f.t.Helper()
 	cfg, err := project.LoadConfig(f.root)
@@ -921,8 +940,8 @@ func makeBindings() []stepBinding {
 				if w.fx.reviewer.calls != 1 {
 					t.Fatalf("expected 1 review call, got %d", w.fx.reviewer.calls)
 				}
-				if tree := w.fx.git("rev-parse", "HEAD^{tree}"); len(w.fx.reviewer.trees) != 1 || w.fx.reviewer.trees[0] != tree {
-					t.Fatalf("committed tree %s is not the reviewed green tree %v", tree, w.fx.reviewer.trees)
+				if tree := w.fx.git("rev-parse", "HEAD^{tree}"); len(w.fx.reviewer.trees) != 1 || w.fx.strippedTree(w.fx.reviewer.trees[0], specSlug) != tree {
+					t.Fatalf("committed tree %s is not the stripped reviewed green tree %v", tree, w.fx.reviewer.trees)
 				}
 				if _, err := os.Stat(project.ApprovalPath(w.fx.root, specSlug)); !os.IsNotExist(err) {
 					t.Fatalf("approval file still exists: %v", err)
@@ -933,8 +952,8 @@ func makeBindings() []stepBinding {
 			re: regexp.MustCompile(`^a second approved Intent makes no tree change from HEAD$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				fx2 := newBuildFixture(t)
-				fx2.git("add", "-A")
-				fx2.git("commit", "-qm", "commit intent files")
+				fx2.git("add", "--", ".", ":(exclude).kogen/intents/"+specSlug)
+				fx2.git("commit", "-qm", "commit non-intent files")
 				fx2.approve(specSlug)
 				head0 := fx2.head()
 				fx2.prov.then(fx2.prov.says("Already present."))
@@ -1022,8 +1041,11 @@ func makeBindings() []stepBinding {
 				if got := w.fx.git("show", "HEAD:app.txt"); got != "req-done" {
 					t.Fatalf("request Intent did not land edit: %q", got)
 				}
-				if got := w.fx.git("show", "HEAD:"+project.FeaturePath(specSlug)); !strings.Contains(got, "Scenario:") {
-					t.Fatalf("request Intent did not land acceptance.feature: %q", got)
+				if got, err := os.ReadFile(filepath.Join(w.fx.root, project.FeaturePath(specSlug))); err != nil || !strings.Contains(string(got), "Scenario:") {
+					t.Fatalf("request Intent did not keep acceptance.feature on disk: %v %q", err, got)
+				}
+				if files := w.fx.git("ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(files, ".kogen/intents/"+specSlug+"/") {
+					t.Fatalf("HEAD committed intent files: %s", files)
 				}
 				header := "# Near request\n\nSlug: " + specSlug + "\n"
 				model := "Model: not applicable — the request is the whole contract\n"
@@ -2503,7 +2525,7 @@ func makeBindings() []stepBinding {
 					Checks   []verify.CommandResult `json:"checks"`
 					Error    any                    `json:"error"`
 				}
-				if err := json.Unmarshal([]byte(r2[1].(string)), &e2); err != nil || r2[0].(int) != 0 || !r2[3].(bool) || e2.ExitCode != 0 || e2.Branch != "main" || e2.Tree != w.fx.git("rev-parse", "HEAD^{tree}") || len(e2.Checks) != 1 || e2.Checks[0].Name != "ok" || e2.Checks[0].Status != 0 || e2.Error != nil {
+				if err := json.Unmarshal([]byte(r2[1].(string)), &e2); err != nil || r2[0].(int) != 0 || !r2[3].(bool) || e2.ExitCode != 0 || e2.Branch != "main" || w.fx.strippedTree(e2.Tree, specSlug) != w.fx.git("rev-parse", "HEAD^{tree}") || len(e2.Checks) != 1 || e2.Checks[0].Name != "ok" || e2.Checks[0].Status != 0 || e2.Error != nil {
 					t.Fatalf("approved CLI build failed: code=%d advanced=%v out=%s stderr=%s", r2[0], r2[3], r2[1], r2[2])
 				}
 			},

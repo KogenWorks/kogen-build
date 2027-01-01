@@ -38,7 +38,7 @@ func TestBuildCommitsAProvidedFile(t *testing.T) {
 	eq(t, "commits", e.gitOut("rev-list", "--count", start+"..HEAD"), "1")
 	eq(t, "committed", e.gitOut("diff", "--name-only", start, "HEAD", "--", "public"), "public/og.png")
 	eq(t, "bytes", e.read("public/og.png"), providedBytes)
-	eq(t, "status", e.gitOut("status", "--porcelain"), "")
+	eq(t, "status", e.gitOut("status", "--porcelain"), "?? .kogen/intents/")
 }
 
 func TestBuildNeverCommitsAProvidedFileTheBuilderEdited(t *testing.T) {

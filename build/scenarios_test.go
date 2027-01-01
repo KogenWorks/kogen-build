@@ -186,8 +186,11 @@ func TestRequestIntentLandsWithScenariosAndReportsBaseFailures(t *testing.T) {
 	if a.exit != 0 || a.err != nil {
 		t.Fatalf("build failed: exit=%d err=%v\n%s", a.exit, a.err, a.shown())
 	}
-	eq(t, "committed feature", e.gitOut("show", "HEAD:"+project.FeaturePath(testSlug)), strings.TrimSpace(feature))
-	eq(t, "committed intent unchanged", e.gitOut("show", "HEAD:"+project.IntentMDPath(testSlug)), strings.TrimSpace(intentText))
+	headFiles := e.gitOut("ls-tree", "-r", "--name-only", "HEAD")
+	lacks(t, "HEAD", headFiles, project.FeaturePath(testSlug))
+	lacks(t, "HEAD", headFiles, project.IntentMDPath(testSlug))
+	eq(t, "feature on disk", strings.TrimSpace(e.read(project.FeaturePath(testSlug))), strings.TrimSpace(feature))
+	eq(t, "intent unchanged on disk", strings.TrimSpace(e.read(project.IntentMDPath(testSlug))), strings.TrimSpace(intentText))
 	contains(t, "output", a.shown(), "scenarios: 1 ran, all passed on the change, 1 failed on the starting code")
 }
 

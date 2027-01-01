@@ -78,6 +78,24 @@ func addAndWrite(repo *git.Repo, env []string, excluded []string) (string, error
 	return strings.TrimSpace(out), err
 }
 
+func treeWithoutIntentDir(repo *git.Repo, tree, slug string) (string, error) {
+	return treeWithoutIntentDirEnv(repo, tree, slug, nil)
+}
+
+func treeWithoutIntentDirEnv(repo *git.Repo, tree, slug string, extra []string) (string, error) {
+	index := sys.TmpPath("kogen-index")
+	defer os.Remove(index)
+	env := append(append([]string{}, extra...), "GIT_INDEX_FILE="+index)
+	if _, err := repo.OKEnv(env, "read-tree", tree); err != nil {
+		return "", err
+	}
+	if _, err := repo.OKEnv(env, "rm", "-r", "--cached", "--ignore-unmatch", "--", ".kogen/intents/"+slug); err != nil {
+		return "", err
+	}
+	out, err := repo.OKEnv(env, "write-tree")
+	return strings.TrimSpace(out), err
+}
+
 // objectID reports whether s is a full object name, which names the same tree for good.
 func objectID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {

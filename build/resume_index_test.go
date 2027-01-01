@@ -105,7 +105,7 @@ func TestAResumeAfterAPlainGitStatusRefreshedTheIndexContinuesTheSameReview(t *t
 	eq(t, "passes", cr["passes"], e.result(id)["passes"])
 	review := e.jsonFile(e.runPath(child, "review-1.json"))
 	eq(t, "verdict", review["verdict"], any("approve"))
-	eq(t, "landed tree", e.gitOut("rev-parse", "HEAD^{tree}"), review["tree"].(string))
+	eq(t, "landed tree", e.gitOut("rev-parse", "HEAD^{tree}"), strippedTree(t, e, review["tree"].(string)))
 	events := eventsNamed(e.events(child), "resume")
 	if len(events) != 1 || events[0]["index"] != "stat_refreshed" {
 		t.Fatalf("resume events %v", events)

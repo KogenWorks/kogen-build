@@ -126,11 +126,11 @@ func TestKReviewRetryFreshConversation(t *testing.T) {
 			}
 			approved := e.jsonFile(e.runPath(id, "review-2.json"))
 			eq(t, "review-2 verdict", approved["verdict"], any("approve"))
-			eq(t, "review-2 tree", approved["tree"], any(e.gitOut("rev-parse", "HEAD^{tree}")))
+			eq(t, "review-2 tree", strippedTree(t, e, approved["tree"].(string)), e.gitOut("rev-parse", "HEAD^{tree}"))
 			// The durable lineage names review 1 and the started automatic retry.
 			_, state := e.checkpoint(id)
 			rr, _ := state["review_retry"].(map[string]any)
-			if rr == nil || rr["automatic"] != true || rr["tree"] != e.gitOut("rev-parse", "HEAD^{tree}") {
+			if rr == nil || rr["automatic"] != true || strippedTree(t, e, rr["tree"].(string)) != e.gitOut("rev-parse", "HEAD^{tree}") {
 				t.Fatalf("review_retry %v", rr)
 			}
 			lineage := rr["invalid"].([]any)

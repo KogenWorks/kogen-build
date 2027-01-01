@@ -259,7 +259,7 @@ func TestAProvenPatchLandsAsOneCommitWithNoBuilderAndNoBranch(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(e.root, provenPatchName)); !os.IsNotExist(err) {
 				t.Fatalf("patch file still in checkout after landing: %v", err)
 			}
-			eq(t, "status", e.gitOut("status", "--porcelain"), "")
+			eq(t, "status", e.gitOut("status", "--porcelain"), "?? .kogen/intents/")
 			contains(t, "stdout", a.out.String(), "  build model: none, proven patch "+provenPatchName)
 		})
 	}
