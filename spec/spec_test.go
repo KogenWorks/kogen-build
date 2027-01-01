@@ -1244,7 +1244,10 @@ func makeBindings() []stepBinding {
 					if err != nil {
 						t.Fatal(err)
 					}
-					cfg.Checks = append(cfg.Checks, project.Check{Name: "added-check", Run: "touch '" + marker + "'"})
+					writeFile(t, filepath.Join(fx.root, "added-check.sh"), "touch '"+marker+"'\n", 0o644)
+					fx.git("add", "added-check.sh")
+					fx.git("commit", "-qm", "added check script")
+					cfg.Checks = append(cfg.Checks, project.Check{Name: "added-check", Run: "sh added-check.sh"})
 					edited := project.RenderConfig(cfg)
 					intentPath := filepath.Join(fx.root, project.IntentMDPath(specSlug))
 					text, err := os.ReadFile(intentPath)
