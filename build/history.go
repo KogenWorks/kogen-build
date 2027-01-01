@@ -204,6 +204,10 @@ func resolveWriteCandidates(root, raw string) []string {
 	return out
 }
 
+func historyEditLine(p string) string {
+	return "This change edits protected file " + p + ": <reason>."
+}
+
 func (b *Attempt) refuseHistoricalWrite(call tools.Call) (string, error) {
 	raw, ok := call.Args()["path"].(string)
 	if !ok || raw == "" {
@@ -226,10 +230,10 @@ func (b *Attempt) refuseHistoricalWrite(call tools.Call) (string, error) {
 	}
 	for _, rel := range candidates {
 		owner := historicalOwner(slugs, b.Slug, rel)
-		if owner == "" || !tracked[rel] {
+		if owner == "" || !tracked[rel] || b.allowsEdit(rel) {
 			continue
 		}
-		return "refused: " + rel + " belongs to earlier Intent " + owner + " and cannot be edited", nil
+		return "refused: " + rel + " belongs to earlier Intent " + owner + " and cannot be edited; to permit this edit, put this line on its own in the next request: " + historyEditLine(rel) + " To permit deletion, name the material for retirement in the request and carry it into the approved Intent", nil
 	}
 	return "", nil
 }
@@ -266,7 +270,7 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 		identities[p] = owner
 		if !present[p] && (owners[owner] || files[p]) {
 			retired = append(retired, p)
-		} else {
+		} else if !present[p] || !b.allowsEdit(p) {
 			refused = append(refused, p)
 		}
 	}
@@ -302,12 +306,14 @@ func (b *Attempt) historyIntact(tree string) error {
 	}
 	if len(paths) > 0 {
 		var slugs []string
+		editLines := make([]string, 0, len(paths))
 		for _, p := range paths {
 			if !slices.Contains(slugs, owners[p]) {
 				slugs = append(slugs, owners[p])
 			}
+			editLines = append(editLines, historyEditLine(p))
 		}
-		return sys.Fail("candidate", "history_changed", "the Build changed approved historical files: "+strings.Join(paths, ", ")+"; owners: "+strings.Join(slugs, ", ")+"; nothing was committed; discard the edits. To permit deletion, name the material for retirement in the request and carry it into the approved Intent", 1)
+		return sys.Fail("candidate", "history_changed", "the Build changed approved historical files: "+strings.Join(paths, ", ")+"; owners: "+strings.Join(slugs, ", ")+"; nothing was committed; discard the edits. To permit the edit, put each line on its own in the next request:\n"+strings.Join(editLines, "\n")+"\nTo permit deletion, name the material for retirement in the request and carry it into the approved Intent", 1)
 	}
 	return nil
 }
