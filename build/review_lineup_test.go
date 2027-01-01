@@ -317,6 +317,10 @@ func TestClaudeLineupReviewMaterialDelivery(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)
 		e.useLineup("")
+		e.write("big.txt", "seed\n")
+		e.run("git", "add", "big.txt")
+		e.run("git", "commit", "-qm", "a file to rewrite")
+		e.approve()
 		f := newLineupExec(t)
 		f.build = func(n int, root string, in executor.Input) (executor.RoundResult, error) {
 			lineupWriteApp(t, root, "candidate\n")
@@ -332,7 +336,7 @@ func TestClaudeLineupReviewMaterialDelivery(t *testing.T) {
 			t.Fatalf("exit %d\n%s", a.exit, a.shown())
 		}
 		task := f.starts[executor.RoleReview][0]
-		contains(t, "source", task.Brief.Dynamic, big)
+		contains(t, "source", task.Brief.Dynamic, "-seed\n+"+strings.ReplaceAll(strings.TrimSuffix(big, "\n"), "\n", "\n+")+"\n")
 		contains(t, "source", task.Brief.Dynamic, "--- small.txt")
 		dir := filepath.Join(e.runPath(e.onlyRun(), "executor-review"))
 		for name, want := range map[string]string{"review-1-authority.txt": task.Brief.Stable, "review-1-source.txt": task.Brief.Dynamic} {

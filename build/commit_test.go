@@ -141,6 +141,15 @@ func strippedTree(t *testing.T, e *env, tree string) string {
 	return out
 }
 
+func shownStart(t *testing.T, e *env, start, candidate string) string {
+	t.Helper()
+	out, err := startWithIntentDirOf(git.New(e.root, e.git), start, candidate, testSlug)
+	if err != nil {
+		t.Fatalf("startWithIntentDirOf(%s, %s): %v", start, candidate, err)
+	}
+	return short(out)
+}
+
 func TestOtherIntentsStayOutOfTheCandidateAndTheCommit(t *testing.T) {
 	t.Parallel()
 	// ExUnit: test/integration/build_boundaries_test.exs: VER-10/GIT-4 excludes new siblings in another uncommitted Intent folder

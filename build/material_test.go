@@ -591,7 +591,8 @@ func TestTheAuthorityReadmeIsTheStartHeadsAndACheckoutEditIsOnlyCandidateData(t 
 		authority, source := split(materialAuthorityOf(t, b))
 		contains(t, "authority", authority, section("(no README.md)"))
 		lacks(t, "authority", authority, injected)
-		contains(t, "source", source, "--- README.md (added; mode 100644)\n# Added by the builder\n"+injected)
+		contains(t, "source", source, fmt.Sprintf("--- README.md (added; mode 100644) (%dB, 2L; read in checkout)", len("# Added by the builder\n"+injected)))
+		lacks(t, "source", source, injected)
 	})
 
 	t.Run("a baseline README is the checkout's approved bytes", func(t *testing.T) {

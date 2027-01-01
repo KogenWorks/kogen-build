@@ -284,7 +284,7 @@ func TestKReviewRetry2DiscardEdits(t *testing.T) {
 		eq(t, "review requests", len(reqs), 4)
 		eq(t, "fresh conversation input", len(requestInput(reqs[3])), 1)
 		contains(t, "review 2 sees the repair", requestText(reqs[3]), "reviewer edit")
-		contains(t, "review 2 sees the addition", requestText(reqs[3]), "reviewer-added-note")
+		contains(t, "review 2 sees the addition", requestText(reqs[3]), "--- notes.txt (added; mode 100644) (20B, 1L; read in checkout)")
 		lacks(t, "review 2 carries no invalid conversation", requestText(reqs[3]), "function_call")
 		if cacheKey(reqs[0]) == "" || cacheKey(reqs[0]) == cacheKey(reqs[3]) || cacheKey(reqs[0]) != cacheKey(reqs[2]) {
 			t.Fatalf("cache identities %q %q %q", cacheKey(reqs[0]), cacheKey(reqs[2]), cacheKey(reqs[3]))

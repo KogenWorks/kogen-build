@@ -14,13 +14,27 @@ import (
 	"github.com/KogenAI/kogen-review/review"
 )
 
-// partsBuilder is a builder round whose candidate is six added files of about 120 KB each: a
+// partsBuilder is a builder round whose candidate rewrites six files to about 120 KB each: a
 // review prompt of well over the 524288-byte ceiling, which fits in two parts.
+func bigLines(i int) string {
+	return strings.Repeat(fmt.Sprintf("file %d: a line of a changed file, kept whole\n", i), 2600)
+}
+
+func commitFilesToRewrite(e *env) {
+	e.t.Helper()
+	for i := 1; i <= 6; i++ {
+		e.write(fmt.Sprintf("big-%d.txt", i), "seed\n")
+	}
+	e.run("git", "add", "big-1.txt", "big-2.txt", "big-3.txt", "big-4.txt", "big-5.txt", "big-6.txt")
+	e.run("git", "commit", "-qm", "files to rewrite")
+	e.approve()
+}
+
 func partsBuilder(t *testing.T) func(n int, root string, in executor.Input) (executor.RoundResult, error) {
 	return func(n int, root string, in executor.Input) (executor.RoundResult, error) {
 		lineupWriteApp(t, root, "candidate\n")
 		for i := 1; i <= 6; i++ {
-			writeFile(t, filepath.Join(root, fmt.Sprintf("big-%d.txt", i)), strings.Repeat(fmt.Sprintf("file %d: a line of a changed file, kept whole\n", i), 2600), 0o644)
+			writeFile(t, filepath.Join(root, fmt.Sprintf("big-%d.txt", i)), bigLines(i), 0o644)
 		}
 		return executor.RoundResult{Claim: "done"}, nil
 	}
@@ -56,6 +70,7 @@ func TestReviewInPartsLands(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.useLineup("")
+	commitFilesToRewrite(e)
 	start := e.head()
 	f := newLineupExec(t)
 	f.build = partsBuilder(t)
@@ -121,7 +136,7 @@ func TestReviewInPartsLands(t *testing.T) {
 	}
 	// Nothing of a path that fits one part is split.
 	for i := 1; i <= 6; i++ {
-		block := fmt.Sprintf("--- big-%d.txt (added; mode 100644)\n", i) + strings.Repeat(fmt.Sprintf("file %d: a line of a changed file, kept whole\n", i), 2600)
+		block := "-seed\n+" + strings.ReplaceAll(strings.TrimSuffix(bigLines(i), "\n"), "\n", "\n+") + "\n"
 		if !strings.Contains(tasks[0].Brief.Dynamic, block) && !strings.Contains(tasks[1].Brief.Dynamic, block) {
 			t.Errorf("big-%d.txt was split across parts", i)
 		}
@@ -158,6 +173,7 @@ func TestReviewInPartsBlockStopsLaterParts(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t)
 			e.useLineup("")
+			commitFilesToRewrite(e)
 			start := e.head()
 			f := newLineupExec(t)
 			f.build = partsBuilder(t)
@@ -185,6 +201,7 @@ func TestReviewInPartsRepairIsVerifiedBeforeTheNextPart(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.useLineup("")
+	commitFilesToRewrite(e)
 	start := e.head()
 	f := newLineupExec(t)
 	f.build = partsBuilder(t)
@@ -228,6 +245,7 @@ func TestReviewInPartsVerdictlessPartRestartsFromPartOne(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.useLineup("")
+	commitFilesToRewrite(e)
 	start := e.head()
 	f := newLineupExec(t)
 	f.build = partsBuilder(t)
@@ -265,6 +283,7 @@ func TestReviewInPartsCustody(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.useLineup("")
+	commitFilesToRewrite(e)
 	start := e.head()
 	f := newLineupExec(t)
 	f.build = partsBuilder(t)
@@ -329,6 +348,7 @@ func TestReviewInPartsOmitsAChangedFilesFullText(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.useLineup("")
+	commitFilesToRewrite(e)
 	line := func(i int, value string) string { return fmt.Sprintf("{\"line\": %d, \"value\": %q}\n", i, value) }
 	var golden, changed strings.Builder
 	for i := 1; i <= 15000; i++ {
@@ -363,7 +383,7 @@ func TestReviewInPartsOmitsAChangedFilesFullText(t *testing.T) {
 		t.Fatalf("%d review sessions, want one per part of two", len(tasks))
 	}
 	text := tasks[0].Brief.Dynamic + "\n" + tasks[1].Brief.Dynamic
-	contains(t, "part", tasks[0].Brief.Dynamic, "+"+strings.TrimSuffix(line(7500, "regenerated value"), "\n"))
+	contains(t, "part", text, "+"+strings.TrimSuffix(line(7500, "regenerated value"), "\n"))
 	contains(t, "parts", text, "--- golden.json (changed; hunks in diff)")
 	if n := strings.Count(text, strings.TrimSuffix(line(7500, "regenerated value"), "\n")); n != 1 {
 		t.Errorf("the regenerated line is sent %d times, want once", n)
@@ -372,5 +392,5 @@ func TestReviewInPartsOmitsAChangedFilesFullText(t *testing.T) {
 		t.Errorf("an unchanged line is sent %d times", n)
 	}
 	contains(t, "progress", a.out.String()+a.errs.String(), "kogen: reviewing (review 1) in 2 parts: the complete review prompt would be ")
-	contains(t, "task", tasks[0].Brief.Stable, "a changed file's full text is not repeated there: read it in the checkout")
+	contains(t, "task", tasks[0].Brief.Stable, "full file contents are not repeated there: read them in the checkout when needed")
 }

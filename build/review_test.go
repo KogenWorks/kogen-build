@@ -172,10 +172,11 @@ func TestTheReviewerApprovesUnchangedCodeWithoutRepairs(t *testing.T) {
 	} {
 		contains(t, "authority", authority, part)
 	}
+	reviewed := e.jsonFile(e.runPath(id, "review-1.json"))["tree"].(string)
+	lacks(t, "source", source, "--- .kogen/intents/fixture/")
 	for _, part := range []string{
-		"# Check results of the final pass\n\nacceptance: passed (2 scenarios)\nmodel: not applicable\n\n# Diff of existing/deleted paths against start HEAD " + short(start),
-		"-baseline\n+candidate\n", "# Full text of every added file\n\nAdded files appear here with their mode; changed files have hunks in the diff.\n\n--- .kogen/intents/fixture/acceptance.feature (added; mode 100644)\nFeature: Integration fixture\n",
-		"\n--- app.txt (changed; hunks in diff)\n--- features/steps/integration_steps.js (added; mode 100644)\n// steps\n",
+		"# Check results of the final pass\n\nacceptance: passed (2 scenarios)\nmodel: not applicable\n\n# Diff of existing/deleted paths against start HEAD " + shownStart(t, e, start, reviewed),
+		"-baseline\n+candidate\n", "# Added files\n\nRead added files in checkout.\n\n--- app.txt (changed; hunks in diff)\n--- features/steps/integration_steps.js (added; mode 100644) (9B, 1L; read in checkout)",
 	} {
 		contains(t, "source", source, part)
 	}
@@ -906,7 +907,8 @@ func TestTheReviewerReadsTheFullSourceAndNewFilesAppearOnce(t *testing.T) {
 	blocks := requestInput(reqs[0])[0].(map[string]any)["content"].([]any)
 	material = blocks[0].(map[string]any)["text"].(string) + blocks[1].(map[string]any)["text"].(string)
 	count := func(s string) int { return strings.Count(material, s) }
-	eq(t, "new-source-sentinel", count("new-source-sentinel"), 1)
+	eq(t, "new-source-sentinel", count("new-source-sentinel"), 0)
+	eq(t, "new-source entry", count("--- new-source.txt (added; mode 100755) (20B, 1L; read in checkout)"), 1)
 	contains(t, "material", material, "100755")
 	contains(t, "material", material, "--- new-data.bin (added; mode 100644) (binary)")
 	contains(t, "material", material, "rename from rename-from.txt\nrename to rename-to.txt")
@@ -1128,7 +1130,7 @@ func TestLargeSourceIsDeliveredAsPinnedPartsAndMustBeReadBeforeApproval(t *testi
 		eq(t, "parts", doc.ReviewSource.Parts, len(parts))
 		source.WriteString(doc.ReviewSource.Text)
 	}
-	contains(t, "source", source.String(), "# Diff of existing/deleted paths against start HEAD "+short(e.gitOut("rev-parse", "HEAD^")))
+	contains(t, "source", source.String(), "# Diff of existing/deleted paths against start HEAD "+shownStart(t, e, e.gitOut("rev-parse", "HEAD^"), tree))
 	contains(t, "source", source.String(), "+"+strings.ReplaceAll(strings.TrimSuffix(content, "\n"), "\n", "\n+"))
 
 	// Every request fits the working window kogen-build keeps.

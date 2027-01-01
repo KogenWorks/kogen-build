@@ -545,8 +545,8 @@ func sameBytes(t *testing.T, name, got, want string) {
 // kogen-review's: they are compared with its exports (review.ReviewerInstructions(),
 // review.ReviewerToolDefinitions(review.SubmitReviewTool), review.LimitRaises) and not stored in the
 // golden. The native reviewer part holds placeholders for the first two; an external reviewer's
-// parts are not stored: they are the native reviewer's authority, diagnostic and review source
-// followed by the review task, which carries review.LimitRaises.
+// parts are not stored: they are the native reviewer's authority and review source and, around
+// the review task, which carries review.LimitRaises, its diagnostic.
 func TestContextExternalNativeBytes(t *testing.T) {
 	t.Parallel()
 	raw, err := readGolden(t, "testdata/context-external-golden.json")
@@ -654,8 +654,8 @@ func TestContextExternalNativeBytes(t *testing.T) {
 
 // sameExternalReviewer asserts an external reviewer's parts against the native reviewer's request
 // (nativeWire, as withoutReviewerWording leaves it). reviewer.dynamic is the review source; reviewer.stable
-// begins with the authority, then with context the diagnostic message and a blank line, and the
-// rest is kogen-review's review task, which must carry review.LimitRaises once; its other bytes are not compared.
+// begins with the authority, then kogen-review's review task, which must carry review.LimitRaises
+// once and whose other bytes are not compared, and ends with context in the diagnostic message.
 func sameExternalReviewer(t *testing.T, got map[string]string, nativeWire string, withContext bool) {
 	t.Helper()
 	var native struct {
@@ -677,18 +677,21 @@ func sameExternalReviewer(t *testing.T, got map[string]string, nativeWire string
 		t.Fatalf("the native reviewer's input is not the authority and the review source (with context %v)", withContext)
 	}
 	authority, source := blocks[0].Text, blocks[1].Text
-	prefix := authority + "\n"
+	prefix, roundContext := authority+"\n", ""
 	if withContext {
 		var diagnostic string
 		if err := json.Unmarshal(native.Input[1].Content, &diagnostic); err != nil {
 			t.Fatalf("the native reviewer's diagnostic message: %v", err)
 		}
-		prefix = authority + "\n" + diagnostic + "\n" + "\n"
+		roundContext = "\n" + diagnostic + "\n"
 	}
 	sameBytes(t, "reviewer.dynamic", got["reviewer.dynamic"], source)
 	stable := got["reviewer.stable"]
 	sameBytes(t, "reviewer.stable", stable[:min(len(stable), len(prefix))], prefix)
-	task := stable[len(prefix):]
+	task, found := strings.CutSuffix(stable[len(prefix):], roundContext)
+	if !found {
+		t.Fatalf("reviewer.stable does not end with the diagnostic message")
+	}
 	if task == "" {
 		t.Fatal("reviewer.stable has no review task after the authority")
 	}

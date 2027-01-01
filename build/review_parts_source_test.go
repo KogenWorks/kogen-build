@@ -75,27 +75,22 @@ func TestPartsSourceOmitsChangedFileTexts(t *testing.T) {
 	}
 
 	eq(t, "source and parts source", m.Source, m.PartsSource)
-	const third = "# Full text of every added file\n\n"
+	const third = "# Added files\n\n"
 	parts, partsTail, ok := strings.Cut(m.PartsSource, third)
 	if !ok {
 		t.Fatalf("the parts source has no third section:\n%s", m.PartsSource)
 	}
 	contains(t, "check results and diff", parts, "-old marker\n+new marker\n")
-	contains(t, "parts source", m.PartsSource, "Added files appear here with their mode; changed files have hunks in the diff.\n\n")
+	contains(t, "parts source", m.PartsSource, "Read added files in checkout.\n\n")
 	lacks(t, "parts source", m.PartsSource, "new marker\nline three")
 
 	body := partsTail[strings.Index(partsTail, "\n\n")+2:]
 	eq(t, "entries", body, strings.Join([]string{
-		"--- .kogen/intents/fixture/acceptance.feature (added; mode 100644)",
-		"Feature: Gen",
-		"",
+		"--- .kogen/intents/fixture/acceptance.feature (added; mode 100644) (13B, 1L; read in checkout)",
 		"--- app.txt (changed; hunks in diff)",
 		"--- gone.txt (deleted)",
 		"--- new.bin (added; mode 100644) (binary)",
-		"--- new.txt (added; mode 100644)",
-		"added text",
-		"second",
-		"",
+		"--- new.txt (added; mode 100644) (18B, 2L; read in checkout)",
 		"--- pic.bin (binary)",
 		"--- sub (added; mode 160000)",
 		"Subproject commit " + subCommit,

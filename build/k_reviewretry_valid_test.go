@@ -14,13 +14,15 @@ import (
 // kogenOwnedRequest to what Kogen owns.
 func (e *env) firstReviewWire(start string) string {
 	e.t.Helper()
+	candidate := e.jsonFile(e.runPath(e.onlyRun(), "review-1.json"))["tree"].(string)
+	shown := shownStart(e.t, e, start, candidate)
 	reqs, raw := e.prov.requests(), e.prov.rawRequests()
 	for i, req := range reqs {
 		if requestInstructions(req) != review.ReviewerInstructions() {
 			continue
 		}
 		text := string(raw[i])
-		for from, to := range map[string]string{e.root: "<ROOT>", e.aux: "<AUX>", e.home: "<HOME>", start: "<HEAD>", short(start): "<HEAD8>"} {
+		for from, to := range map[string]string{e.root: "<ROOT>", e.aux: "<AUX>", e.home: "<HOME>", start: "<HEAD>", short(start): "<HEAD8>", shown: "<HEAD8>"} {
 			text = strings.ReplaceAll(text, from, to)
 		}
 		return regexp.MustCompile(`"prompt_cache_key":"[^"]*"`).ReplaceAllString(text, `"prompt_cache_key":"<CACHE>"`)

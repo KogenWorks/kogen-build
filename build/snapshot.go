@@ -96,6 +96,29 @@ func treeWithoutIntentDirEnv(repo *git.Repo, tree, slug string, extra []string) 
 	return strings.TrimSpace(out), err
 }
 
+func startWithIntentDirOf(repo *git.Repo, start, candidate, slug string) (string, error) {
+	dir := ".kogen/intents/" + slug
+	entry, err := repo.OK("ls-tree", "--object-only", candidate, "--", dir)
+	if err != nil {
+		return "", err
+	}
+	base, err := treeWithoutIntentDir(repo, start, slug)
+	if err != nil || strings.TrimSpace(entry) == "" {
+		return base, err
+	}
+	index := sys.TmpPath("kogen-index")
+	defer os.Remove(index)
+	env := []string{"GIT_INDEX_FILE=" + index}
+	if _, err := repo.OKEnv(env, "read-tree", base); err != nil {
+		return "", err
+	}
+	if _, err := repo.OKEnv(env, "read-tree", "--prefix="+dir+"/", strings.TrimSpace(entry)); err != nil {
+		return "", err
+	}
+	out, err := repo.OKEnv(env, "write-tree")
+	return strings.TrimSpace(out), err
+}
+
 // objectID reports whether s is a full object name, which names the same tree for good.
 func objectID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {

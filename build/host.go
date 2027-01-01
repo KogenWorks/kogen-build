@@ -40,7 +40,11 @@ func (d delegate) Review(ctx context.Context, b *Attempt, pass verify.Pass) (App
 	if err := b.Track(); err != nil {
 		return Approved{}, err
 	}
-	res, err := d.reviewer.Review(ctx, b.reviewInput(pass), reviewEnv{b})
+	in, err := b.reviewInput(pass)
+	if err != nil {
+		return Approved{}, err
+	}
+	res, err := d.reviewer.Review(ctx, in, reviewEnv{b})
 	return b.reviewed(res, err)
 }
 
@@ -51,7 +55,10 @@ func (d delegate) Resume(ctx context.Context, b *Attempt) (Approved, error) {
 	if c.Pass != nil {
 		pass = *c.Pass
 	}
-	in := b.reviewInput(pass)
+	in, err := b.reviewInput(pass)
+	if err != nil {
+		return Approved{}, err
+	}
 	in.Checkpoint = &review.Checkpoint{Stage: c.Stage, Pass: c.Pass, Base: c.Base, Session: c.Review}
 	res, err := d.reviewer.Resume(ctx, in, reviewEnv{b})
 	return b.reviewed(res, err)
@@ -72,8 +79,13 @@ func (b *Attempt) reviewed(res review.Result, err error) (Approved, error) {
 }
 
 // reviewInput is the Build's state as the review of pass is given it.
-func (b *Attempt) reviewInput(pass verify.Pass) review.Input {
+func (b *Attempt) reviewInput(pass verify.Pass) (review.Input, error) {
 	in := b.reviewSubject(pass)
+	start, err := startWithIntentDirOf(b.repo, b.Start, pass.Tree, b.Slug)
+	if err != nil {
+		return review.Input{}, err
+	}
+	in.Candidate.Start = start
 	in.Intent.Plan = b.NavigationIn(phaseReview)
 	in.Evidence.Diagnostic = slices.Concat(b.diagnosticMessages(), b.reviewBaselineMessage(pass), b.provenMessages())
 	in.Evidence.BaselineFailing = len(b.baselineFailures()) > 0
@@ -89,7 +101,7 @@ func (b *Attempt) reviewInput(pass verify.Pass) review.Input {
 	}
 	in.Number, in.Last, in.Executor = b.Review, b.LastReview, b.ReviewExecutor
 	in.Run = review.Run{ID: b.Run.ID, Dir: b.Run.Dir}
-	return in
+	return in, nil
 }
 
 // reviewSubject is what the review of pass judges, the part of its input its material is made
