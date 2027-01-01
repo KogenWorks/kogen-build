@@ -81,7 +81,7 @@ func formatSilencingResult(res silencing.Result) string {
 }
 
 func isSyntheticCheck(name string) bool {
-	return name == addedSilencingCheck || name == addedCommentsCheck || name == protectedEditCheck
+	return name == addedSilencingCheck || name == addedCommentsCheck || name == protectedEditCheck || name == privateInfoCheck
 }
 
 func cutRunes(s string, max int) string {

@@ -1,12 +1,15 @@
 package build
 
 import (
+	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-verification/verify"
 )
 
 func TestContainsSecret(t *testing.T) {
@@ -39,10 +42,82 @@ func TestContainsSecret(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := containsSecret(tc.text); got != tc.want {
+			if got := containsSecret("app.go", tc.text); got != tc.want {
 				t.Fatalf("containsSecret: got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestContainsSecretAllowsSyntheticAssignmentsOnlyInTestPaths(t *testing.T) {
+	t.Parallel()
+	assign := func(name, value string) string { return name + " = \"" + value + "\"" }
+	synthetic := assign("password", "synthetic-pass-123")
+	cases := []struct {
+		name string
+		path string
+		text string
+		want bool
+	}{
+		{name: "steps directory", path: "features/steps/a.js", text: synthetic},
+		{name: "nested testdata", path: "build/testdata/x/a.txt", text: assign("password", "my-PLACEHOLDER-value")},
+		{name: "fixtures directory", path: "fixtures/a.txt", text: assign("passwd", "Dummy-value-123")},
+		{name: "go test file", path: "pkg/db_test.go", text: assign("api_key", "Example-key-123")},
+		{name: "js test file", path: "web/db.test.js", text: assign("access_token", "FAKE-token-123")},
+		{name: "spec file", path: "web/db.spec.ts", text: assign("auth_token", "fake-token-456")},
+		{name: "source file", path: "app/config.go", text: synthetic, want: true},
+		{name: "similar directory", path: "myfixtures/a.txt", text: synthetic, want: true},
+		{name: "similar file name", path: "app/latest.go", text: synthetic, want: true},
+		{name: "directory named like test file", path: "a.spec.d/config.go", text: synthetic, want: true},
+		{name: "real value in test file", path: "pkg/db_test.go", text: assign("secret", "hunter2hunter2"), want: true},
+		{name: "real value beside synthetic", path: "pkg/db_test.go", text: synthetic + "; " + assign("secret", "hunter2hunter2"), want: true},
+		{name: "github token with marker", path: "features/steps/a.js", text: assign("tok", "ghp_"+"synthetic"+strings.Repeat("a1B2", 9)), want: true},
+		{name: "stripe key with marker", path: "testdata/a.txt", text: assign("secret", "sk_live_"+"fake"+strings.Repeat("a1", 12)), want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := containsSecret(tc.path, tc.text); got != tc.want {
+				t.Fatalf("containsSecret(%q): got %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+}
+
+type reviewsBeforeRepairCounter struct {
+	approveWithoutReview
+	reviews *int
+}
+
+func (r reviewsBeforeRepairCounter) Review(ctx context.Context, b *Attempt, pass verify.Pass) (Approved, error) {
+	*r.reviews++
+	return r.approveWithoutReview.Review(ctx, b, pass)
+}
+
+func TestBuildReportsPrivateInfoForRepairBeforeReview(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	key := "-----BEGIN " + "RSA PRIVATE KEY-----"
+	reviews, reviewsAtRepair := 0, -1
+	feedback := ""
+	repair := e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n"})
+	e.prov.then(
+		e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\n" + key + "\n"}),
+		func(w http.ResponseWriter, r *http.Request) {
+			reviewsAtRepair = reviews
+			input := e.prov.requests()[1]["input"].([]any)
+			feedback = input[len(input)-1].(map[string]any)["content"].(string)
+			repair(w, r)
+		},
+	)
+	start := e.head()
+	a := e.build(func(in *Input) { in.Deps.Reviewer = reviewsBeforeRepairCounter{reviews: &reviews} })
+	eq(t, "exit", a.exit, 0)
+	eq(t, "reviews at repair", reviewsAtRepair, 0)
+	eq(t, "reviews", reviews, 1)
+	contains(t, "feedback", feedback, "app.txt:2: secret")
+	lacks(t, "feedback", feedback, key)
+	if e.head() == start {
+		t.Fatal("got no commit, want the repaired candidate committed")
 	}
 }
 
@@ -182,6 +257,9 @@ func TestBuildRefusesPrivateKeyInSourceFile(t *testing.T) {
 	key := "-----BEGIN " + "RSA PRIVATE KEY-----"
 	f := e.prov
 	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "candidate\nline2\n" + key + "\n"}))
+	for range 8 {
+		f.then(f.calls("finish", map[string]any{"summary": "done"}))
+	}
 	start := e.head()
 	a := e.build()
 	eq(t, "exit", a.exit, 1)
@@ -236,6 +314,9 @@ func TestBuildRefusesPrivateWordWithoutLeakingIt(t *testing.T) {
 		"write_file", map[string]any{"path": strings.ToLower(word) + ".txt", "content": "ok\n"},
 		"write_file", map[string]any{"path": "notes.txt", "content": "hello " + strings.ToLower(word) + "\n"},
 	))
+	for range 8 {
+		f.then(f.calls("finish", map[string]any{"summary": "done"}))
+	}
 	start := e.head()
 	a := e.build()
 	eq(t, "exit", a.exit, 1)

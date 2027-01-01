@@ -958,6 +958,9 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	if err := b.checkAddedComments(&pass); err != nil {
 		return verify.Pass{}, err
 	}
+	if err := b.checkAddedPrivateInfo(&pass); err != nil {
+		return verify.Pass{}, err
+	}
 	b.LastPass = &pass
 	if err := b.provenHeld(pass); err != nil {
 		return verify.Pass{}, err

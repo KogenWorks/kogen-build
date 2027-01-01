@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -15,6 +17,12 @@ import (
 
 	"github.com/KogenAI/kogen-coordinator/git"
 	"github.com/KogenAI/kogen-loop/sys"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+const (
+	privateInfoCheck          = "private-information"
+	privateInfoClosingMessage = "Remove each reported value from the reported line or rename the reported file. Do not commit private information."
 )
 
 const (
@@ -25,6 +33,7 @@ const (
 )
 
 type privateInfoFinding struct {
+	path  string
 	where string
 	kind  string
 }
@@ -45,8 +54,9 @@ var (
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 		regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{20,}\b`),
 		regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.\-]*://[^:/\s@]+:[^/\s@]+@[^\s]+`),
-		regexp.MustCompile(`(?i)\b(?:password|passwd|secret|api_?key|access_?token|auth_?token|client_?secret)\s*[:=]\s*["'][^"'\s]{6,}["']`),
 	}
+	assignmentPattern  = regexp.MustCompile(`(?i)\b(?:password|passwd|secret|api_?key|access_?token|auth_?token|client_?secret)\s*[:=]\s*["']([^"'\s]{6,})["']`)
+	syntheticMarkers   = []string{"synthetic", "placeholder", "dummy", "example", "fake"}
 	unixHomePattern    = regexp.MustCompile(`(?:/Users|/home)/([A-Za-z_][A-Za-z0-9._-]*)`)
 	windowsHomePattern = regexp.MustCompile(`(?i)[A-Za-z]:[/\\]Users[/\\]([A-Za-z_][A-Za-z0-9._-]*)`)
 	ipv4Pattern        = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
@@ -55,7 +65,53 @@ var (
 	hunkHeaderPattern  = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 )
 
+func (b *Attempt) checkAddedPrivateInfo(pass *verify.Pass) error {
+	if !pass.Clean || pass.Tree == "" {
+		return nil
+	}
+	findings, err := b.findPrivateInfo(pass.Tree)
+	if err != nil || len(findings) == 0 {
+		return err
+	}
+	protected := b.builderProtected()
+	if slices.ContainsFunc(findings, func(f privateInfoFinding) bool {
+		return f.path == "" || slices.Contains(protected, f.path)
+	}) {
+		return privateInfoRefusal(findings)
+	}
+	pass.Checks = append(pass.Checks, verify.CommandResult{
+		Name:    privateInfoCheck,
+		Command: "build.findPrivateInfo",
+		Status:  1,
+		Output:  formatPrivateInfo(findings) + "\n" + privateInfoClosingMessage,
+	})
+	pass.Failing = append(pass.Failing, privateInfoCheck)
+	pass.Green = false
+	return nil
+}
+
 func (b *Attempt) checkPrivateInfo(tree string) error {
+	findings, err := b.findPrivateInfo(tree)
+	if err != nil || len(findings) == 0 {
+		return err
+	}
+	return privateInfoRefusal(findings)
+}
+
+func privateInfoRefusal(findings []privateInfoFinding) error {
+	return sys.Fail("candidate", "private_information",
+		"refused to commit private information; nothing was committed and edits are left in place:\n"+formatPrivateInfo(findings), 1)
+}
+
+func formatPrivateInfo(findings []privateInfoFinding) string {
+	var lines []string
+	for _, f := range findings {
+		lines = append(lines, "  "+f.where+": "+f.kind)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (b *Attempt) findPrivateInfo(tree string) ([]privateInfoFinding, error) {
 	home := b.s.Getenv("HOME")
 	if home == "" {
 		if h, err := os.UserHomeDir(); err == nil {
@@ -64,48 +120,40 @@ func (b *Attempt) checkPrivateInfo(tree string) error {
 	}
 	words, err := loadPrivateWords(home)
 	if err != nil {
-		return sys.Fail("candidate", "private_information", "cannot read private words file; nothing was committed", 1)
+		return nil, sys.Fail("candidate", "private_information", "cannot read private words file; nothing was committed", 1)
 	}
 	var findings []privateInfoFinding
 	badNames := map[string]bool{}
 	addedNames, err := b.addedOrRenamedPaths(tree)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, p := range addedNames {
-		kinds := scanPrivateInfo(p, words)
+		kinds := scanPrivateInfo("", p, words)
 		if len(kinds) > 0 {
 			badNames[p] = true
 			for _, k := range kinds {
-				findings = append(findings, privateInfoFinding{where: "file name", kind: k})
+				findings = append(findings, privateInfoFinding{path: p, where: "file name", kind: k})
 			}
 		}
 	}
 	diff, err := b.repo.OK("diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", b.Start, tree)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	findings = append(findings, scanDiffAddedLines(diff, words, badNames)...)
 	msg := git.CommitMessage(b.intent.Title, b.Slug)
 	msgSeen := map[string]bool{}
 	for _, line := range strings.Split(msg, "\n") {
-		for _, k := range scanPrivateInfo(line, words) {
+		for _, k := range scanPrivateInfo("", line, words) {
 			if !msgSeen[k] {
 				msgSeen[k] = true
 				findings = append(findings, privateInfoFinding{where: "commit message", kind: k})
 			}
 		}
 	}
-	if len(findings) == 0 {
-		return nil
-	}
 	b.privateBadNames = badNames
-	var lines []string
-	for _, f := range findings {
-		lines = append(lines, "  "+f.where+": "+f.kind)
-	}
-	return sys.Fail("candidate", "private_information",
-		"refused to commit private information; nothing was committed and edits are left in place:\n"+strings.Join(lines, "\n"), 1)
+	return findings, nil
 }
 
 func (b *Attempt) addedOrRenamedPaths(tree string) ([]string, error) {
@@ -203,12 +251,12 @@ func scanDiffAddedLines(diff string, words []string, badNames map[string]bool) [
 			continue
 		}
 		if strings.HasPrefix(line, "+") {
-			for _, k := range scanPrivateInfo(line[1:], words) {
+			for _, k := range scanPrivateInfo(currentPath, line[1:], words) {
 				where := fmt.Sprintf("%s:%d", currentPath, lineNum)
 				if badNames[currentPath] {
 					where = fmt.Sprintf("file name:%d", lineNum)
 				}
-				findings = append(findings, privateInfoFinding{where: where, kind: k})
+				findings = append(findings, privateInfoFinding{path: currentPath, where: where, kind: k})
 			}
 			lineNum++
 		}
@@ -216,9 +264,9 @@ func scanDiffAddedLines(diff string, words []string, badNames map[string]bool) [
 	return findings
 }
 
-func scanPrivateInfo(text string, words []string) []string {
+func scanPrivateInfo(filePath, text string, words []string) []string {
 	var kinds []string
-	if containsSecret(text) {
+	if containsSecret(filePath, text) {
 		kinds = append(kinds, privateKindSecret)
 	}
 	if containsPersonalPath(text) {
@@ -233,13 +281,35 @@ func scanPrivateInfo(text string, words []string) []string {
 	return kinds
 }
 
-func containsSecret(text string) bool {
+func containsSecret(filePath, text string) bool {
 	for _, re := range secretPatterns {
 		if re.MatchString(text) {
 			return true
 		}
 	}
+	synthetics := allowsSyntheticValues(filePath)
+	for _, m := range assignmentPattern.FindAllStringSubmatch(text, -1) {
+		if !synthetics || !isSyntheticValue(m[1]) {
+			return true
+		}
+	}
 	return false
+}
+
+func allowsSyntheticValues(filePath string) bool {
+	dirs, name := path.Split(filePath)
+	dirs = "/" + dirs
+	for _, dir := range []string{"/features/steps/", "/testdata/", "/fixtures/"} {
+		if strings.Contains(dirs, dir) {
+			return true
+		}
+	}
+	return strings.Contains(name, "_test.") || strings.Contains(name, ".test.") || strings.Contains(name, ".spec.")
+}
+
+func isSyntheticValue(value string) bool {
+	lower := strings.ToLower(value)
+	return slices.ContainsFunc(syntheticMarkers, func(marker string) bool { return strings.Contains(lower, marker) })
 }
 
 func containsPersonalPath(text string) bool {
