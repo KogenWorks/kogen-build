@@ -1,0 +1,53 @@
+package build
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+type homeFolderCase struct {
+	Committed map[string]string `json:"committed"`
+	Written   map[string]string `json:"written"`
+}
+
+func TestAcceptanceHeldHomeFolders(t *testing.T) {
+	raw, err := os.ReadFile(os.Getenv("HOME_CASE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c homeFolderCase
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	for name, content := range c.Committed {
+		e.write(name, content)
+		e.run("git", "add", name)
+	}
+	e.run("git", "commit", "-qm", "committed home folders")
+	e.approve()
+	var writes []any
+	for name, content := range c.Written {
+		writes = append(writes, "write_file", map[string]any{"path": name, "content": content})
+	}
+	e.prov.then(e.prov.calls(writes...))
+	for range 8 {
+		e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+	}
+	start := e.head()
+	a := e.build()
+	committed := map[string]string{}
+	if e.head() != start {
+		for name := range c.Written {
+			committed[name] = e.run("git", "show", "HEAD:"+name)
+		}
+	}
+	result, err := json.Marshal(map[string]any{"exit": a.exit, "committed": committed, "output": a.shown()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("HOME_RESULT"), result, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

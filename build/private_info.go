@@ -33,9 +33,10 @@ const (
 )
 
 type privateInfoFinding struct {
-	path  string
-	where string
-	kind  string
+	path      string
+	where     string
+	kind      string
+	homeNames []string
 }
 
 var (
@@ -141,7 +142,11 @@ func (b *Attempt) findPrivateInfo(tree string) ([]privateInfoFinding, error) {
 	if err != nil {
 		return nil, err
 	}
-	findings = append(findings, scanDiffAddedLines(diff, words, badNames)...)
+	added, err := b.withoutHeldHomePaths(scanDiffAddedLines(diff, words, badNames))
+	if err != nil {
+		return nil, err
+	}
+	findings = append(findings, added...)
 	msg := git.CommitMessage(b.intent.Title, b.Slug)
 	msgSeen := map[string]bool{}
 	for _, line := range strings.Split(msg, "\n") {
@@ -154,6 +159,46 @@ func (b *Attempt) findPrivateInfo(tree string) ([]privateInfoFinding, error) {
 	}
 	b.privateBadNames = badNames
 	return findings, nil
+}
+
+func (b *Attempt) withoutHeldHomePaths(findings []privateInfoFinding) ([]privateInfoFinding, error) {
+	var names []string
+	for _, f := range findings {
+		names = append(names, f.homeNames...)
+	}
+	if len(names) == 0 {
+		return findings, nil
+	}
+	slices.Sort(names)
+	held, err := b.heldHomeNames(slices.Compact(names))
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(findings, func(f privateInfoFinding) bool {
+		return f.kind == privateKindPath && !slices.ContainsFunc(f.homeNames, func(name string) bool { return !held[name] })
+	}), nil
+}
+
+func (b *Attempt) heldHomeNames(names []string) (map[string]bool, error) {
+	args := []string{"grep", "-I", "-h", "-i", "-F", "--no-line-number", "--no-column", "--no-color"}
+	for _, name := range names {
+		args = append(args, "-e", "/"+name, "-e", `\`+name)
+	}
+	res, err := b.repo.Run(append(args, b.Start, "--")...)
+	if err != nil {
+		return nil, err
+	}
+	const noLineMatched = 1
+	if res.Status != 0 && res.Status != noLineMatched {
+		return nil, sys.Fail("candidate", "private_information", "cannot search the committed files for home folders; nothing was committed", 1)
+	}
+	held := map[string]bool{}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		for _, name := range personalHomeNames(line) {
+			held[name] = true
+		}
+	}
+	return held, nil
 }
 
 func (b *Attempt) addedOrRenamedPaths(tree string) ([]string, error) {
@@ -263,7 +308,11 @@ func scanDiffAddedLines(diff string, words []string, badNames map[string]bool) [
 				if badNames[currentPath] {
 					where = fmt.Sprintf("file name:%d", lineNum)
 				}
-				findings = append(findings, privateInfoFinding{path: currentPath, where: where, kind: k})
+				finding := privateInfoFinding{path: currentPath, where: where, kind: k}
+				if k == privateKindPath {
+					finding.homeNames = personalHomeNames(line[1:])
+				}
+				findings = append(findings, finding)
 			}
 			lineNum++
 		}
@@ -320,6 +369,11 @@ func isSyntheticValue(value string) bool {
 }
 
 func containsPersonalPath(text string) bool {
+	return len(personalHomeNames(text)) > 0
+}
+
+func personalHomeNames(text string) []string {
+	var names []string
 	for _, re := range []*regexp.Regexp{unixHomePattern, windowsHomePattern} {
 		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
 			if len(m) < 4 {
@@ -333,11 +387,11 @@ func containsPersonalPath(text string) bool {
 			}
 			name := strings.ToLower(text[m[2]:m[3]])
 			if name != "example" && name != "user" {
-				return true
+				names = append(names, name)
 			}
 		}
 	}
-	return false
+	return names
 }
 
 func isPathLeadBoundary(c byte) bool {

@@ -408,3 +408,69 @@ func TestBuildCommitsWhenExistingRepoLinesHoldPrivateInfoOrExamplePaths(t *testi
 		t.Fatal("expected a new commit")
 	}
 }
+
+func TestBuildAllowsOnlyHomeFoldersTheRepositoryHolds(t *testing.T) {
+	t.Parallel()
+	linux := func(name string) string { return "/home/" + name + "/jobs" }
+	macos := func(name string) string { return "/Users/" + name + "/jobs" }
+	windows := func(name string) string { return `C:\Users\` + name + `\jobs` }
+	cases := []struct {
+		name      string
+		committed map[string]string
+		words     string
+		writes    map[string]string
+		refused   []string
+	}{
+		{name: "edited line naming a held folder", committed: map[string]string{"job.txt": "run " + linux("builder") + " daily\n"}, writes: map[string]string{"job.txt": "run " + linux("builder") + " hourly\n"}},
+		{name: "new file naming a held folder", committed: map[string]string{"job.txt": linux("builder") + "\n"}, writes: map[string]string{"new.txt": linux("builder") + "/other\n"}},
+		{name: "held name in another case and system", committed: map[string]string{"job.txt": windows("Builder") + "\n"}, writes: map[string]string{"new.txt": macos("BUILDER") + "\n"}},
+		{name: "other names than the held one", committed: map[string]string{"job.txt": linux("builder") + "\n"}, writes: map[string]string{"a.txt": linux("builder2") + "\n", "b.txt": linux("builder") + " " + linux("other") + "\n"}, refused: []string{"a.txt:1", "b.txt:1"}},
+		{name: "same new path in two files", writes: map[string]string{"a.txt": linux("builder") + "\n", "b.txt": linux("builder") + "\n"}, refused: []string{"a.txt:1", "b.txt:1"}},
+		{name: "name held only in a binary file", committed: map[string]string{"blob.bin": "\x00\n" + linux("builder") + "\n"}, writes: map[string]string{"a.txt": linux("builder") + "\n"}, refused: []string{"a.txt:1"}},
+		{name: "held name that is a private word", committed: map[string]string{"job.txt": linux("builder") + "\n"}, words: "builder\n", writes: map[string]string{"a.txt": linux("builder") + "\n"}, refused: []string{"a.txt:1: private word"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			if tc.words != "" {
+				if err := os.MkdirAll(filepath.Join(e.home, ".kogen"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(e.home, ".kogen", "private-words.txt"), []byte(tc.words), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, content := range tc.committed {
+				e.write(name, content)
+				e.run("git", "add", name)
+			}
+			if len(tc.committed) > 0 {
+				e.run("git", "commit", "-qm", "committed home folders")
+				e.approve()
+			}
+			writes := []any{"write_file", map[string]any{"path": "app.txt", "content": "candidate\n"}}
+			for name, content := range tc.writes {
+				writes = append(writes, "write_file", map[string]any{"path": name, "content": content})
+			}
+			e.prov.then(e.prov.calls(writes...))
+			for range 8 {
+				e.prov.then(e.prov.calls("finish", map[string]any{"summary": "done"}))
+			}
+			start := e.head()
+			a := e.build()
+			if len(tc.refused) == 0 {
+				if a.exit != 0 || e.head() == start {
+					t.Fatalf("got exit %d and no commit, want a commit\n%s", a.exit, a.shown())
+				}
+				return
+			}
+			eq(t, "exit", a.exit, 1)
+			eq(t, "head", e.head(), start)
+			for _, where := range tc.refused {
+				contains(t, "stdout", a.out.String(), where)
+			}
+			lacks(t, "stdout", a.out.String(), linux("builder"))
+		})
+	}
+}
