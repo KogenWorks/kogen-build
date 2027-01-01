@@ -57,6 +57,9 @@ func (s steps) Verify(ctx context.Context, builderPass bool) (verify.Pass, bool,
 	if b.repo.Head() != "" && b.repo.Head() != b.Start {
 		return s.Verify(ctx, false)
 	}
+	if err := b.repeatedSetupStop(pass); err != nil {
+		return verify.Pass{}, false, "", err
+	}
 	if pass.Green && len(b.unmet(pass)) > 0 {
 		pass.Green = false
 		b.LastPass = &pass

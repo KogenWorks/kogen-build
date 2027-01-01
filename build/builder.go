@@ -489,6 +489,9 @@ func (b *Attempt) stageGate(ctx context.Context) (string, bool, error) {
 	} else {
 		b.s.Progress("kogen: stage " + stage.ID + " gate failed")
 	}
+	if err := b.repeatedSetupStop(pass); err != nil {
+		return "", false, err
+	}
 	if err := b.hostOrBaseStop(pass); err != nil {
 		return "", false, err
 	}

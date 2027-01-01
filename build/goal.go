@@ -19,14 +19,25 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 	if err := b.Save(Continuation{Stage: StageBuilderVerify, Input: base}); err != nil {
 		return nil, err
 	}
-	if last := b.goalPass; last != nil && (b.StageProgress == nil || b.StageProgress.Phase != phaseStage) {
+	staged := b.StageProgress != nil && b.StageProgress.Phase == phaseStage
+	last := b.goalPass
+	if staged {
+		last = nil
+		if red := b.noEdit.red; red != nil {
+			last = &red.pass
+		}
+	}
+	if last != nil {
 		tree, err := snapshotTree(b.repo, b.Start, b.Excluded)
 		if err != nil {
 			return nil, err
 		}
-		if tree == last.Tree && !hostFailed(*last) {
-			b.LastPass = last
-			return b.goalList(*last)
+		if tree == last.Tree {
+			repeating := b.noEdit.answeredWithoutToolUse && b.repeatSetupAfterUneditedAnswer(*last)
+			if !repeating && !staged && !hostFailed(*last) {
+				b.LastPass = last
+				return b.goalList(*last)
+			}
 		}
 	}
 	failed, err := b.repairedSetup(ctx)
@@ -39,7 +50,7 @@ func (b *Attempt) runGoal(ctx context.Context, base []any) ([]string, error) {
 	if err := verify.Fix(ctx, b.s, b.verifyInput(b.Pass)); err != nil {
 		return nil, err
 	}
-	if b.StageProgress != nil && b.StageProgress.Phase == phaseStage {
+	if staged {
 		feedback, landed, err := b.stageGate(ctx)
 		if err != nil {
 			return nil, err
@@ -67,6 +78,9 @@ func (b *Attempt) repairList(pass verify.Pass) ([]string, error) {
 }
 
 func (b *Attempt) goalList(pass verify.Pass) ([]string, error) {
+	if err := b.repeatedSetupStop(pass); err != nil {
+		return nil, err
+	}
 	if err := b.hostOrBaseStop(pass); err != nil {
 		return nil, err
 	}

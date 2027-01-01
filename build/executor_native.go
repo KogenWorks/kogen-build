@@ -137,6 +137,7 @@ func (n *nativeSession) Round(ctx context.Context, in executor.Input) (executor.
 			}
 			base = slices.Concat(sent, tools.Replay(resp.Items))
 			turn = nil
+			b.noEdit.answeredWithoutToolUse = answersWithoutToolUse(tools.Calls(resp.Items))
 			usages = append(usages, loop.UsageOf(resp))
 			return nil
 		},

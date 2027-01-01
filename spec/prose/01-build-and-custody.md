@@ -42,6 +42,7 @@ A standalone `This change edits protected file <path>: <reason>.` line in the In
 ## No-progress stops, grounded blocker reports, and invalid-review retries (`@BLD-7`)
 
 - Repeated text-only builder rounds that leave the same red tree unchanged do not re-run verification, open one fresh recovery conversation, and stop as `candidate/no_progress` with candidate edits preserved.
+- When only a setup command failed and the builder then answers without an edit, Build runs the setup once more. If it still fails, Build stops as `environment/setup_failed` with the command, exit status and first output lines, with no further builder request; if it passes, Build continues. This does not apply while a setup repair Intent's setup is still unrepaired.
 - A `report_blocker` call whose claimed protected path is not backed by a failure of the latest verification pass returns feedback without stopping; a backed `report_blocker` call stops as `candidate/build_blocked` with `BUILDER-REPORTED` classification.
 - When independent review ends as `candidate/review_invalid`, Build automatically runs up to 3 fresh reviews of the verified tree before stopping with a `review_only` checkpoint.
 

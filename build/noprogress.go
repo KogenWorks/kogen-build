@@ -18,7 +18,9 @@ type noEditWatch struct {
 	// the round's start is unknown, as when a Build resumes at the end of a round).
 	roundStart string
 	// wrote is set when the builder round in progress made a file-write call (writeCall).
-	wrote bool
+	wrote                  bool
+	answeredWithoutToolUse bool
+	repeatingSetup         bool
 	// red is the latest clean red pass, nil after a green pass.
 	red *redPass
 	// rounds counts the builder rounds this invocation ran, and noEdits those without edits.
@@ -281,6 +283,9 @@ func (b *Attempt) noEditRound(stage string) (feedback string, check bool, err er
 		return "", true, nil
 	}
 	pass := red.pass
+	if b.repeatSetupAfterUneditedAnswer(pass) {
+		return "", true, nil
+	}
 	if hostFailedPass(pass) {
 		// The host-or-base rule compares this pass with the next one, so the round is verified again.
 		b.s.Progress("kogen: round " + itoa(b.Round) + " made no edits")

@@ -1,0 +1,109 @@
+package build
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-executor/executor"
+)
+
+func TestSetupStopAcceptance(t *testing.T) {
+	mode := os.Getenv("SETUP_STOP_MODE")
+	aux := t.TempDir()
+	setupRuns, checkRuns, seen := filepath.Join(aux, "setup"), filepath.Join(aux, "checks"), filepath.Join(aux, "seen")
+	failure := "echo packages-unreachable; echo second-output-line; exit 7"
+	broken := map[string]string{
+		"persistent": "grep -qx candidate app.txt",
+		"external":   "grep -qx candidate app.txt",
+		"transient":  "grep -qx candidate app.txt && test ! -e " + seen + " && touch " + seen,
+		"corrected":  "grep -qx broken app.txt",
+		"check":      "false",
+	}[mode]
+	if broken == "" {
+		t.Fatalf("unknown mode %q", mode)
+	}
+	setup := "if " + broken + "; then echo failed >> " + setupRuns + "; " + failure + "; fi"
+	e := newEnv(t, func(c *project.Config) {
+		c.Setup = []string{setup}
+		check := "if grep -qx candidate app.txt; then echo ran >> " + checkRuns + "; fi"
+		if mode == "check" {
+			check += "; grep -qx never app.txt"
+		}
+		c.Checks = []project.Check{{Name: "check", Run: check}}
+	})
+	lines := func(path string) int {
+		b, _ := os.ReadFile(path)
+		return strings.Count(string(b), "\n")
+	}
+	write := func(content string) handler {
+		return e.prov.calls("write_file", map[string]any{"path": "app.txt", "content": content})
+	}
+	stopped := func(a *attempt) {
+		eq(t, "exit", a.exit, 3)
+		out := a.out.String()
+		contains(t, "stdout", out, "environment/setup_failed: Setup setup-1 failed (status=7).\n  packages-unreachable\n  second-output-line\n")
+		contains(t, "stdout", out, "commands.setup[0]: "+setup)
+		if strings.Contains(out, "no_progress") {
+			t.Fatalf("got no_progress, want only the failed setup:\n%s", out)
+		}
+		eq(t, "outcome", e.result(e.onlyRun())["outcome"], any("setup_failed"))
+		eq(t, "failed setup runs", lines(setupRuns), 2)
+		eq(t, "checks run on the candidate", lines(checkRuns), 0)
+	}
+	if mode == "external" {
+		e.useExecutor("")
+		f := newFakeExecutor(t, func(n int, _ context.Context, root string, _ executor.Input) (executor.RoundResult, error) {
+			if n == 1 {
+				if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte("candidate\n"), 0o644); err != nil {
+					return executor.RoundResult{}, err
+				}
+			}
+			return executor.RoundResult{Ending: executor.EndNoCall, Claim: "I cannot fetch packages."}, nil
+		})
+		reviews := 0
+		a := e.build(withExecutor(f, &reviews))
+		stopped(a)
+		eq(t, "rounds", len(f.seen()), 2)
+		eq(t, "conversations", len(f.tasks), 1)
+		return
+	}
+	switch mode {
+	case "persistent":
+		e.prov.then(write("candidate\n"))
+		e.prov.then(sayings(6)...)
+	case "transient":
+		e.prov.then(write("candidate\n"))
+		e.prov.then(sayings(1)...)
+	case "corrected":
+		e.prov.then(write("broken\n"), write("candidate\n"))
+	case "check":
+		e.prov.then(write("candidate\n"))
+		e.prov.then(sayings(8)...)
+	}
+	a := e.build()
+	switch mode {
+	case "persistent":
+		stopped(a)
+		eq(t, "builder requests", e.prov.count(), 2)
+	case "transient", "corrected":
+		if a.exit != 0 {
+			t.Fatalf("got exit %d, want 0\n%s\n%s", a.exit, a.shown(), a.errs)
+		}
+		eq(t, "failed setup runs", lines(setupRuns), 1)
+		if lines(checkRuns) == 0 {
+			t.Fatal("got no check run, want the checks to run")
+		}
+		eq(t, "builder requests", e.prov.count(), 2)
+	case "check":
+		eq(t, "exit", a.exit, 1)
+		contains(t, "stdout", a.out.String(), "candidate/no_progress: the goal remains unmet after repeated actions, messages or edits without progress; edits are left in place")
+		eq(t, "outcome", e.result(e.onlyRun())["outcome"], any("no_progress"))
+		eq(t, "builder requests", e.prov.count(), 5)
+		contains(t, "second notice", jsonText(e.prov.requests()[2]["input"]), "Use a tool to investigate or repair the failure.")
+		contains(t, "fresh conversation", jsonText(e.prov.requests()[3]["input"]), "Diff so far:")
+	}
+}
