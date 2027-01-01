@@ -231,7 +231,8 @@ func (b *Attempt) prepareContext(owner string, role project.Role, instructions s
 	// The builder's conversation is trimmed at half of the input ceiling; the review's only at
 	// the whole ceiling. A trim below the whole ceiling (early) is skipped when it cannot give
 	// a smaller request that fits, because the untrimmed request still fits.
-	early := owner == "build" && measured.Fits && measured.RenderedBytes > measured.InputBudgetBytes/2
+	clearLate := b.Repairs > 0 && measured.RenderedBytes > measured.InputBudgetBytes/4 && len(input) > len(state.Mandatory)+len(newestExchange(input))
+	early := owner == "build" && measured.Fits && (measured.RenderedBytes > measured.InputBudgetBytes/2 || clearLate)
 	if measured.Fits && !early {
 		b.WorkingContext[owner] = state
 		return input, nil
