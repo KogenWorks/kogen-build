@@ -93,6 +93,46 @@ func TestContainsSecretAllowsSyntheticAssignmentsOnlyInTestPaths(t *testing.T) {
 	}
 }
 
+func TestContainsSecretAllowsPlaceholderPasswords(t *testing.T) {
+	t.Parallel()
+	address := func(password string) string {
+		return "postgres://" + "admin:" + password + "@" + "db.internal.test/app"
+	}
+	assign := func(value string) string { return "password" + " = \"" + value + "\"" }
+	real := "Tr7vQz9mLp2x"
+	cases := []struct {
+		name string
+		path string
+		text string
+		want bool
+	}{
+		{name: "angle name in address", path: "README.md", text: address("<database-password>")},
+		{name: "word password in address", path: "app.go", text: address("password")},
+		{name: "variable in address", path: "app.sh", text: address("$DB_PASSWORD")},
+		{name: "braced variable assigned", path: "app.sh", text: assign("${DB_PASSWORD}")},
+		{name: "angle name assigned", path: "app.go", text: assign("<database-password>")},
+		{name: "word password assigned", path: "app.go", text: assign("password")},
+		{name: "made-up address in test", path: "pkg/db_test.go", text: address("my-fixture-pass")},
+		{name: "fixture assigned in test", path: "features/steps/a.js", text: assign("fixture")},
+		{name: "fixture assigned in source", path: "app.go", text: assign("fixture"), want: true},
+		{name: "made-up address in source", path: "app.go", text: address("dummy-pass"), want: true},
+		{name: "capitalised word", path: "app.go", text: assign("Password"), want: true},
+		{name: "variable with default", path: "app.sh", text: address("${DB_PASSWORD:-" + real + "}"), want: true},
+		{name: "real password starting as placeholder", path: "app.go", text: address("password@" + real), want: true},
+		{name: "real address after placeholder", path: "app.go", text: address("password") + "," + address(real), want: true},
+		{name: "real assignment after placeholder address", path: "app.go", text: address("password") + " " + assign(real), want: true},
+		{name: "cloud key glued to marker", path: "test/a.rb", text: "AKIA" + strings.Repeat("Q7", 8) + "fixture", want: true},
+		{name: "token joined to marker", path: "test/a.rb", text: "fixture_" + "ghp_" + strings.Repeat("a1B2", 9), want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := containsSecret(tc.path, tc.text); got != tc.want {
+				t.Fatalf("containsSecret(%q): got %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+}
+
 type reviewsBeforeRepairCounter struct {
 	approveWithoutReview
 	reviews *int

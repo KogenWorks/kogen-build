@@ -54,10 +54,12 @@ var (
 		regexp.MustCompile(`\bpypi-[A-Za-z0-9_\-]{20,}\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 		regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{20,}\b`),
-		regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.\-]*://[^:/\s@]+:[^/\s@]+@[^\s]+`),
 	}
+	addressPattern     = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.\-]*://[^:/\s@]+:([^/\s]+)@[^\s]`)
 	assignmentPattern  = regexp.MustCompile(`(?i)\b(?:password|passwd|secret|api_?key|access_?token|auth_?token|client_?secret)\s*[:=]\s*["']([^"'\s]{6,})["']`)
-	syntheticMarkers   = []string{"synthetic", "placeholder", "dummy", "example", "fake"}
+	syntheticMarkers   = []string{"synthetic", "placeholder", "dummy", "example", "fake", "fixture"}
+	placeholderPattern = regexp.MustCompile(`^(?:password|<[A-Za-z][A-Za-z0-9_.\-]*>|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})$`)
+	markerWordPattern  = regexp.MustCompile(`(?i)[_\-]*(?:password|` + strings.Join(syntheticMarkers, "|") + `)[_\-]*`)
 	unixHomePattern    = regexp.MustCompile(`(?:/Users|/home)/([A-Za-z_][A-Za-z0-9._-]*)`)
 	windowsHomePattern = regexp.MustCompile(`(?i)[A-Za-z]:[/\\]Users[/\\]([A-Za-z_][A-Za-z0-9._-]*)`)
 	ipv4Pattern        = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
@@ -338,15 +340,18 @@ func scanPrivateInfo(filePath, text string, words []string) []string {
 }
 
 func containsSecret(filePath, text string) bool {
+	apartFromMarkerWords := markerWordPattern.ReplaceAllString(text, " ")
 	for _, re := range secretPatterns {
-		if re.MatchString(text) {
+		if re.MatchString(text) || re.MatchString(apartFromMarkerWords) {
 			return true
 		}
 	}
 	synthetics := allowsSyntheticValues(filePath)
-	for _, m := range assignmentPattern.FindAllStringSubmatch(text, -1) {
-		if !synthetics || !isSyntheticValue(m[1]) {
-			return true
+	for _, pattern := range []*regexp.Regexp{addressPattern, assignmentPattern} {
+		for _, m := range pattern.FindAllStringSubmatch(text, -1) {
+			if !placeholderPattern.MatchString(m[1]) && (!synthetics || !isSyntheticValue(m[1])) {
+				return true
+			}
 		}
 	}
 	return false
