@@ -146,7 +146,7 @@ func TestAnArchivedWindowThatChangedIsRefused(t *testing.T) {
 func TestTheLocalResetEqualsTheElixirReference(t *testing.T) {
 	t.Parallel()
 	// ExUnit: lib/kogen/working_context.ex prepare/6, replayed through the reference code (reduced input, archive bytes, history, observations)
-	raw, err := os.ReadFile("testdata/reset-golden.json")
+	raw, err := readGolden(t, "testdata/reset-golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}

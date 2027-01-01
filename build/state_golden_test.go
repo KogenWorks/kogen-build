@@ -73,7 +73,7 @@ func stateGoldenCheck(t *testing.T, path string, got []byte) {
 		writeGoldenFile(t, file, got)
 		return
 	}
-	want, err := os.ReadFile(file)
+	want, err := readGolden(t, path)
 	if err != nil {
 		t.Fatalf("%s: cannot read the golden (run `go test ./... -update` to create it): %v", path, err)
 	}

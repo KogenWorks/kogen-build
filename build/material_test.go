@@ -266,7 +266,7 @@ type materialGolden struct {
 func TestTheMaterialEqualsTheElixirReference(t *testing.T) {
 	t.Parallel()
 	// ExUnit: lib/kogen/review.ex material/2 and lib/kogen/review_material.ex prepare/7, replayed through the reference code (testdata/gen/review.exs)
-	raw, err := os.ReadFile("testdata/review/material-golden.json")
+	raw, err := readGolden(t, "testdata/review/material-golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}

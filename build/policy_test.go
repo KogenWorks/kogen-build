@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -43,7 +42,7 @@ func TestPromptsAreByteEqualToTheElixirFunctions(t *testing.T) {
 		}
 		writeGoldenFile(t, "testdata/prompts_golden.json", out)
 	}
-	data, err := os.ReadFile("testdata/prompts_golden.json")
+	data, err := readGolden(t, "testdata/prompts_golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +89,7 @@ func TestDefinitionsMatchTheElixirDefinitions(t *testing.T) {
 		}
 		writeGoldenFile(t, "testdata/defs_golden.json", out)
 	}
-	data, err := os.ReadFile("testdata/defs_golden.json")
+	data, err := readGolden(t, "testdata/defs_golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}

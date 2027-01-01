@@ -62,7 +62,7 @@ npm ci --prefix testdata/tools/cucumber
 Then run:
 
 ```sh
-go build ./... && go vet ./... && go test -race -count=1 ./...
+go build ./... && go vet ./... && go test -race ./...
 ```
 
 For inquiries, contact contact@kogen.dev.
@@ -70,6 +70,8 @@ For inquiries, contact contact@kogen.dev.
 The [history audit](docs/public-history-audit.md) lists historical findings for an owner to review; it does not change Git history.
 
 The `build` package's tests start many git processes, so `TestMain` (`build/main_test.go`) runs them in up to four processes of the test binary (`runtime.NumCPU()/3`); a run with a `-run` pattern, a profile, `-update` or another non-plain flag runs in one process, as does a host with fewer than six CPUs. On a 12-CPU host `go test -count=1 ./build` took 77 s split and 122 s in one process.
+
+Go's test cache answers for a package whose inputs did not change. It keys on the modification time of every module file a test opens, so the `build` tests read their goldens through `readGolden` (`build/golden_read_test.go`), which embeds them and keys on their content.
 
 ### Golden files
 

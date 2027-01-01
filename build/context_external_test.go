@@ -549,7 +549,7 @@ func sameBytes(t *testing.T, name, got, want string) {
 // followed by the review task, which carries review.LimitRaises.
 func TestContextExternalNativeBytes(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile("testdata/context-external-golden.json")
+	raw, err := readGolden(t, "testdata/context-external-golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,7 +49,7 @@ func realBuildTools(t *testing.T) verify.Tools {
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Join(filepath.Dir(file), "..")
 	tools := verify.Tools{Node: node, Cucumber: filepath.Join(root, "testdata/tools/cucumber/node_modules")}
-	if _, err := os.Stat(filepath.Join(tools.Cucumber, "@cucumber/cucumber/bin/cucumber.js")); err != nil {
+	if _, err := os.Stat(filepath.Join(tools.Cucumber, "@cucumber/cucumber/bin/cucumber.js")); !filepath.IsAbs(file) || err != nil {
 		tools.Cucumber = os.Getenv("KOGEN_CUCUMBER")
 		if _, err := os.Stat(filepath.Join(tools.Cucumber, "@cucumber/cucumber/bin/cucumber.js")); tools.Cucumber == "" || err != nil {
 			t.Skip("run npm ci in testdata/tools/cucumber for the real Cucumber")
@@ -201,7 +201,7 @@ func TestNamedFeedbackCompatibility(t *testing.T) {
 			})
 		})
 	} else {
-		raw, err := os.ReadFile("testdata/named-feedback-compat.json")
+		raw, err := readGolden(t, "testdata/named-feedback-compat.json")
 		if err != nil {
 			t.Fatal(err)
 		}

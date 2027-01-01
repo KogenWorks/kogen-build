@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,10 +13,7 @@ import (
 func TestActiveMovedHeadWithCallerIndex(t *testing.T) {
 	e := newEnv(t)
 	e.credentials()
-	bin := filepath.Join(t.TempDir(), "kogen-build")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/kogen-build").CombinedOutput(); err != nil {
-		t.Fatalf("compile CLI: %v %s", err, out)
-	}
+	bin := compileCLI(t)
 	f := e.prov
 	f.then(f.calls("write_file", map[string]any{"path": "app.txt", "content": "red\n"}))
 	f.then(func(w http.ResponseWriter, r *http.Request) {

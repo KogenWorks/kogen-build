@@ -34,7 +34,7 @@ func TestNativeOpeningInputEqualsTheOpeningMessage(t *testing.T) {
 	// With -update, TestOpeningMessageEqualsTheElixirReference rewrites that golden in this very
 	// run, so the expectation here is the brief the code under test computed: the golden may not
 	// have been rewritten yet when it is read.
-	raw, err := os.ReadFile("testdata/context-golden.json")
+	raw, err := readGolden(t, "testdata/context-golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}

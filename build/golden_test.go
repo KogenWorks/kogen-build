@@ -2,7 +2,6 @@ package build
 
 import (
 	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -23,7 +22,7 @@ func TestOpeningMessageEqualsTheElixirReference(t *testing.T) {
 	t.Parallel()
 	// ExUnit: lib/kogen/build.ex context/1 (the builder's opening message, LOOP-2), replayed
 	// through the reference code
-	raw, err := os.ReadFile("testdata/context-golden.json")
+	raw, err := readGolden(t, "testdata/context-golden.json")
 	if err != nil {
 		t.Fatal(err)
 	}

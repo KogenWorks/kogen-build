@@ -19,11 +19,7 @@ import (
 
 func TestStandaloneBuildEvidence(t *testing.T) {
 	t.Parallel()
-	bin := filepath.Join(t.TempDir(), "kogen-build")
-	cmd := exec.Command("go", "build", "-o", bin, "../cmd/kogen-build")
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, b)
-	}
+	bin := compileCLI(t)
 	for _, stopped := range []bool{false, true} {
 		t.Run(map[bool]string{false: "landed", true: "stopped"}[stopped], func(t *testing.T) {
 			e := newEnv(t, func(c *project.Config) {
@@ -117,10 +113,7 @@ func TestStandaloneOutcomeUsesReportedStop(t *testing.T) {
 
 func TestStandaloneResumeRefusesUnrecordedBuild(t *testing.T) {
 	t.Parallel()
-	bin := filepath.Join(t.TempDir(), "kogen-build")
-	if b, err := exec.Command("go", "build", "-o", bin, "../cmd/kogen-build").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, b)
-	}
+	bin := compileCLI(t)
 	dir := t.TempDir()
 	gitEnv := isolatedEnv()
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "init"}} {
@@ -175,10 +168,7 @@ func TestStandaloneResumeRefusesUnrecordedBuild(t *testing.T) {
 
 func TestStandalonePreFailingChecks(t *testing.T) {
 	t.Parallel()
-	bin := filepath.Join(t.TempDir(), "kogen-build")
-	if b, err := exec.Command("go", "build", "-o", bin, "../cmd/kogen-build").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, b)
-	}
+	bin := compileCLI(t)
 	e := newEnv(t, func(c *project.Config) {
 		c.Checks = []project.Check{
 			{Name: "broken", Run: `grep -qx fixed broken.txt || { echo BROKEN-CHECK; exit 3; }`},

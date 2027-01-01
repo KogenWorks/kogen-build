@@ -2,7 +2,6 @@ package build
 
 import (
 	"github.com/KogenAI/kogen-review/review"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -41,7 +40,7 @@ func sameWireFixture(t *testing.T, name, got string) {
 		updateGoldenAfter(t, func() { writeGoldenFile(t, path, []byte(got)) })
 		return
 	}
-	b, err := os.ReadFile(path)
+	b, err := readGolden(t, filepath.ToSlash(path))
 	if err != nil {
 		t.Fatal(err)
 	}

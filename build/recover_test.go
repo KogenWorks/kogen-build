@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -326,9 +327,20 @@ func TestRecoveryRefusals(t *testing.T) {
 
 func TestRecoveryRefusesARelativeOutputBeforeWritingAnything(t *testing.T) {
 	// Not parallel: the process working directory is changed.
+	if os.Getenv("RECOVERY_CWD_CHILD") != "1" {
+		child := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+		child.Dir = physical(t, t.TempDir())
+		child.Env = append(os.Environ(), "RECOVERY_CWD_CHILD=1")
+		if out, err := child.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("got %v %s, want the child test to pass", err, out)
+		}
+		return
+	}
 	e, id := blocked(t, "printf candidate > app.txt")
-	cwd := physical(t, t.TempDir())
-	t.Chdir(cwd)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, rel := range []string{"archive", "nested/archive", "./archive", "../archive", ""} {
 		state, files := e.state(), e.runFiles(id)
 		r := e.recover(id, rel)
