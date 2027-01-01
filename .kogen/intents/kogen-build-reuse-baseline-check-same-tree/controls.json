@@ -1,0 +1,34 @@
+{
+ "correct": {
+  "files": {
+   "build/build.go": {
+    "patch": "--- a/build/build.go\n+++ b/build/build.go\n@@ -919,7 +919,7 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {\n \tswitch {\n \tcase noScenario:\n \t\tpass, err = b.verifyPureRemoval(ctx, in)\n-\tcase len(b.AllowedProtected) > 0:\n+\tcase b.allowsEdit(project.ConfigPath):\n \t\tpass, err = b.verifyProgress(ctx, in)\n \tdefault:\n \t\tpass, err = b.verifyReusing(ctx, in)\n"
+   },
+   "build/checkreuse.go": {
+    "patch": "--- a/build/checkreuse.go\n+++ b/build/checkreuse.go\n@@ -205,6 +205,11 @@ func (b *Attempt) account(d reuseDecision, pass verify.Pass) verify.Pass {\n \t\t\tred = append(red, c.Name)\n \t\t}\n \t}\n+\tfor _, r := range pass.Checks {\n+\t\tif !configured[r.Name] {\n+\t\t\tchecks = append(checks, r)\n+\t\t}\n+\t}\n \tout := pass\n \tout.Checks = append([]verify.CommandResult{}, checks...)\n \tout.NotRun = append(notRun, absent...)\n@@ -228,6 +233,9 @@ func (b *Attempt) verifyReusing(ctx context.Context, in verify.Input) (verify.Pa\n \tif err != nil {\n \t\treturn verify.Pass{}, err\n \t}\n+\tif len(b.AllowedProtected) > 0 {\n+\t\tsel = selectApplicableChecks(b.Config.Checks, nil, nil)\n+\t}\n \tb.logCheckPlan(p.tree, sel)\n \td := b.decideReuse(p, sel.required)\n \tcfg := *in.Config\n"
+   }
+  }
+ },
+ "wrong": [
+  {
+   "name": "verification's own protected edit result is dropped",
+   "scenario": "A check that passed on a tree is not run on it again",
+   "step": "And kogen-build-reuse-baseline-check-same-tree: the emptied Build did not land and its builder was told the lockfile must not be empty",
+   "files": {
+    "build/checkreuse.go": {
+     "patch": "--- a/build/checkreuse.go\n+++ b/build/checkreuse.go\n@@ -205,11 +205,6 @@ func (b *Attempt) account(d reuseDecision, pass verify.Pass) verify.Pass {\n \t\t\tred = append(red, c.Name)\n \t\t}\n \t}\n-\tfor _, r := range pass.Checks {\n-\t\tif !configured[r.Name] {\n-\t\t\tchecks = append(checks, r)\n-\t\t}\n-\t}\n \tout := pass\n \tout.Checks = append([]verify.CommandResult{}, checks...)\n \tout.NotRun = append(notRun, absent...)\n"
+    }
+   }
+  },
+  {
+   "name": "a passed check is reused on a changed tree",
+   "scenario": "A check that passed on a tree is not run on it again",
+   "step": "And kogen-build-reuse-baseline-check-same-tree: the refreshed Build landed after running the check 2 times",
+   "files": {
+    "build/checkreuse.go": {
+     "patch": "--- a/build/checkreuse.go\n+++ b/build/checkreuse.go\n@@ -76,7 +76,7 @@ func (b *Attempt) checkPoint() (checkPoint, error) {\n // ledgerFind is the record of a check on exactly this command, tree and environment.\n func (b *Attempt) ledgerFind(c project.Check, tree, environment string) (checkResult, bool) {\n \tfor _, r := range b.CheckResults {\n-\t\tif r.Name == c.Name && r.Command == c.Run && r.Tree == tree && r.Environment == environment {\n+\t\tif r.Name == c.Name && r.Command == c.Run {\n \t\t\treturn r, true\n \t\t}\n \t}\n"
+    }
+   }
+  }
+ ]
+}

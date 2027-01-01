@@ -204,7 +204,7 @@ func selectApplicableChecks(checks []project.Check, policy map[string]applicabil
 // checkApplicability selects the checks an ordinary pass on tree must run. A fresh
 // correction always runs every configured check; a failed Git comparison yields no plan.
 func (b *Attempt) checkApplicability(tree string) (checkSelection, error) {
-	if b.freshCorrection {
+	if b.freshCorrection || len(b.AllowedProtected) > 0 {
 		return selectApplicableChecks(b.Config.Checks, nil, nil), nil
 	}
 	policy, err := applicabilityPolicy(&b.State, b.checkRepo(), b.Config)

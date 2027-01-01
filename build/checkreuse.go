@@ -187,7 +187,7 @@ func (b *Attempt) account(d reuseDecision, pass verify.Pass) verify.Pass {
 			failing = append(failing, n)
 		}
 	}
-	var checks []verify.CommandResult
+	checks := slices.DeleteFunc(slices.Clone(pass.Checks), func(r verify.CommandResult) bool { return configured[r.Name] })
 	var absent, red []string
 	for _, i := range d.required {
 		c := b.Config.Checks[i]

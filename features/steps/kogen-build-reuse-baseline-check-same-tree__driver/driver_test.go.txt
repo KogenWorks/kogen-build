@@ -1,0 +1,53 @@
+package build
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+)
+
+func TestKBRBCSTDriver(t *testing.T) {
+	const locked = "Cargo.lock"
+	run := func(t *testing.T, write *string) {
+		unit := project.Check{Name: "unit", Run: `echo unit >> "$KBO_LOG"`}
+		e, log := reuseEnv(t, unit)
+		e.write(locked, "locked\n")
+		cfg, err := project.LoadConfig(e.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Protect = []string{locked}
+		e.writeConfig(cfg)
+		e.run("git", "add", locked, ".kogen/project.yaml")
+		e.run("git", "commit", "-qm", "protected lockfile")
+		e.allowProtected(project.ProtectedEdit{Path: locked, Reason: "refresh the lockfile"})
+		if write != nil {
+			e.prov.then(e.prov.calls("write_file", map[string]any{"path": locked, "content": *write}))
+		}
+		e.prov.then(prose("done"))
+		start := e.head()
+		a := e.build()
+		var requests []string
+		for _, r := range e.prov.requests() {
+			requests = append(requests, jsonText(requestInput(r)))
+		}
+		line, err := json.Marshal(map[string]any{
+			"name":       t.Name(),
+			"landed":     a.exit == 0 && e.head() != start,
+			"executions": len(executionsOf(t, log)),
+			"told":       strings.Contains(strings.Join(requests, "\n"), locked+": lockfile must not be empty"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("KBRBCST %s\n", line)
+		t.Log(a.shown())
+	}
+	refreshed, emptied := "refreshed\n", ""
+	t.Run("unchanged", func(t *testing.T) { run(t, nil) })
+	t.Run("refreshed", func(t *testing.T) { run(t, &refreshed) })
+	t.Run("emptied", func(t *testing.T) { run(t, &emptied) })
+}

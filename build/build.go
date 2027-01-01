@@ -919,7 +919,7 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	switch {
 	case noScenario:
 		pass, err = b.verifyPureRemoval(ctx, in)
-	case len(b.AllowedProtected) > 0:
+	case b.allowsEdit(project.ConfigPath):
 		pass, err = b.verifyProgress(ctx, in)
 	default:
 		pass, err = b.verifyReusing(ctx, in)

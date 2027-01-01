@@ -195,6 +195,93 @@ func TestRejectsAllowedApprovalDrift(t *testing.T) {
 	}
 }
 
+func allowedLockfileEnv(t *testing.T) (*env, string) {
+	t.Helper()
+	e, log := reuseEnv(t, project.Check{Name: "unit", Run: `echo unit >> "$KBO_LOG"`})
+	e.write("Cargo.lock", "locked\n")
+	cfg, err := project.LoadConfig(e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Protect = []string{"Cargo.lock"}
+	e.writeConfig(cfg)
+	e.run("git", "add", "Cargo.lock", project.ConfigPath)
+	e.run("git", "commit", "-qm", "protected lockfile")
+	e.allowProtected(project.ProtectedEdit{Path: "Cargo.lock", Reason: "refresh the lockfile"})
+	return e, log
+}
+
+func TestAllowedProtectedPassReusesAPassedCheckOnlyOnTheSameTree(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		content    string
+		executions []string
+		reuses     int
+	}{
+		{"unchanged tree", "", []string{"unit"}, 1},
+		{"changed tree", "refreshed\n", []string{"unit", "unit"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, log := allowedLockfileEnv(t)
+			if tc.content != "" {
+				e.prov.then(e.prov.calls("write_file", map[string]any{"path": "Cargo.lock", "content": tc.content}))
+			}
+			e.prov.then(prose("done"))
+			e.build()
+			id := e.onlyRun()
+			eq(t, "outcome", e.result(id)["outcome"], any("landed"))
+			eq(t, "executions", executionsOf(t, log), tc.executions)
+			eq(t, "reuses", len(reuseEvents(t, e, id)), tc.reuses)
+		})
+	}
+}
+
+func TestAllowedProtectedPassKeepsTheIntegrityResult(t *testing.T) {
+	t.Parallel()
+	e, _ := allowedLockfileEnv(t)
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "Cargo.lock", "content": ""}), prose("done"))
+	start := e.head()
+	a := e.build()
+	if a.exit == 0 || e.head() != start {
+		t.Fatalf("got exit %d head %s want a refusal at head %s\n%s", a.exit, e.head(), start, a.shown())
+	}
+	_, state := e.checkpoint(e.onlyRun())
+	pass := state["last_pass"].(map[string]any)
+	eq(t, "green", pass["green"], any(false))
+	contains(t, "checks", jsonText(pass["checks"]), "protected-edit-integrity")
+	contains(t, "checks", jsonText(pass["checks"]), "Cargo.lock: lockfile must not be empty")
+	var requests []string
+	for _, r := range e.prov.requests() {
+		requests = append(requests, jsonText(requestInput(r)))
+	}
+	contains(t, "builder feedback", strings.Join(requests, "\n"), "Cargo.lock: lockfile must not be empty")
+}
+
+func TestAllowedProtectedPassRunsEveryConfiguredCheck(t *testing.T) {
+	t.Parallel()
+	unit := project.Check{Name: "unit", Run: `echo unit >> "$KBO_LOG"`}
+	lint := project.Check{Name: "lint", Run: `echo lint >> "$KBO_LOG"`}
+	e, log := reuseEnv(t, unit, lint)
+	e.write("Cargo.lock", "locked\n")
+	e.write(checkApplicabilityPath, `{"unit":{"prefixes":["Cargo.lock"]},"lint":{"prefixes":["docs/"]}}`+"\n")
+	cfg, err := project.LoadConfig(e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Protect = []string{"Cargo.lock", checkApplicabilityPath}
+	e.writeConfig(cfg)
+	e.run("git", "add", "Cargo.lock", checkApplicabilityPath, project.ConfigPath)
+	e.run("git", "commit", "-qm", "protected lockfile and check policy")
+	e.allowProtected(project.ProtectedEdit{Path: "Cargo.lock", Reason: "refresh the lockfile"})
+	e.prov.then(e.prov.calls("write_file", map[string]any{"path": "Cargo.lock", "content": "refreshed\n"}), prose("done"))
+	e.build()
+	id := e.onlyRun()
+	eq(t, "outcome", e.result(id)["outcome"], any("landed"))
+	eq(t, "executions", executionsOf(t, log), []string{"unit", "lint", "unit", "lint"})
+}
+
 func TestAllowsEditRefusesIntentPaths(t *testing.T) {
 	t.Parallel()
 	s := &State{
