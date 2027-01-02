@@ -175,9 +175,7 @@ func TestRequestIntentLandsWithScenariosAndReportsBaseFailures(t *testing.T) {
 
 	f := e.prov
 	f.then(
-		f.calls(
-			writeApp("candidate")...,
-		),
+		f.calls(writeAppWithLastingScenario()...),
 		f.calls("write_file", map[string]any{"path": project.FeaturePath(testSlug), "content": feature}),
 		f.calls("finish", map[string]any{"summary": "done"}),
 		submit(f, "approve"),
@@ -187,6 +185,7 @@ func TestRequestIntentLandsWithScenariosAndReportsBaseFailures(t *testing.T) {
 		t.Fatalf("build failed: exit=%d err=%v\n%s", a.exit, a.err, a.shown())
 	}
 	headFiles := e.gitOut("ls-tree", "-r", "--name-only", "HEAD")
+	contains(t, "HEAD", headFiles, "spec/features/app.feature")
 	lacks(t, "HEAD", headFiles, project.FeaturePath(testSlug))
 	lacks(t, "HEAD", headFiles, project.IntentMDPath(testSlug))
 	eq(t, "feature on disk", strings.TrimSpace(e.read(project.FeaturePath(testSlug))), strings.TrimSpace(feature))
@@ -220,7 +219,7 @@ func TestRequestIntentRefusesAllPassingOnBaseThenRepairs(t *testing.T) {
 
 	f := e.prov
 	f.then(
-		f.calls(writeApp("candidate")...),
+		f.calls(writeAppWithLastingScenario()...),
 		f.calls("write_file", map[string]any{"path": project.FeaturePath(testSlug), "content": weakFeature}),
 		f.calls("finish", map[string]any{"summary": "done"}),
 		f.calls("write_file", map[string]any{"path": project.FeaturePath(testSlug), "content": goodFeature}),
@@ -281,6 +280,10 @@ func TestRequestIntentAllowsAllPassingWhenUnchangedQuoted(t *testing.T) {
 		t.Fatalf("build failed: exit=%d err=%v\n%s", a.exit, a.err, a.shown())
 	}
 	contains(t, "output", a.shown(), "scenarios: 1 ran, all passed on the change, 0 failed on the starting code (unchanged behaviour quoted)")
+}
+
+func writeAppWithLastingScenario() []any {
+	return append(writeApp("candidate"), "write_file", map[string]any{"path": "spec/features/app.feature", "content": "Feature: App\n  Scenario: app.txt contains candidate\n    Then app.txt contains candidate\n"})
 }
 
 func (e *env) writeReportFile(name, feature, text, status string) string {

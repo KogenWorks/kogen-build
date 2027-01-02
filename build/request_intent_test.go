@@ -311,7 +311,7 @@ func TestRequestIntentBuildWritesValidPackageFacts(t *testing.T) {
 
 	f := e.prov
 	f.then(
-		f.calls(writeApp("candidate")...),
+		f.calls(writeAppWithLastingScenario()...),
 		f.calls("write_file", map[string]any{"path": project.FeaturePath(testSlug), "content": feature}),
 		f.calls("finish", map[string]any{"summary": "done"}),
 		submit(f, "approve"),

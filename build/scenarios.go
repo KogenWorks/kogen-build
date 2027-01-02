@@ -79,6 +79,9 @@ func (b *Attempt) requireScenariosPresent() error {
 }
 
 func (b *Attempt) requireScenarios(pass verify.Pass) error {
+	if b.noScenarioReason() != "" {
+		return nil
+	}
 	if err := b.requireScenariosPresent(); err != nil {
 		return err
 	}

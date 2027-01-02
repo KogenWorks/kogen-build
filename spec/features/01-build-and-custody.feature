@@ -67,3 +67,9 @@ Feature: Build lifecycle and custody
     Given a fresh kogen-build repository with a request Intent naming a proven patch file in the checkout
     When Build runs for the named tree and for a different tree
     Then the named tree lands as one commit without the patch file and removes it with no builder request while the other stops as candidate/proven_tree without a run
+
+  @BLD-10
+  Scenario: A Build lands its lasting scenarios, says why it needs none, and refuses unused step files
+    Given fresh kogen-build repositories for an observable change, an unobservable change and an unused step file
+    When each Build runs
+    Then the observable change lands with a spec feature only after Build asks for it, the unobservable change lands with its reason, and the unused step file is named and not committed

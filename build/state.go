@@ -120,7 +120,12 @@ func expectedScenarios(s *State) ([]project.Scenario, bool) {
 
 func stateComplete(s *State, p *verify.Pass, model *project.ModelSpec) bool {
 	expected, ok := expectedScenarios(s)
-	if !ok || len(expected) == 0 {
+	if s.noScenarioReason() != "" {
+		expected, ok = nil, true
+	} else if len(expected) == 0 {
+		ok = false
+	}
+	if !ok {
 		return false
 	}
 	if spec := s.effectiveModel(model); spec != nil {

@@ -927,6 +927,7 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	in.MaintainedModels = models
 	var pass verify.Pass
 	noScenario := false
+	unobservable := b.noScenarioReason() != ""
 	if count, scErr := scenarioCount(b.Root, b.Slug); scErr != nil || count == 0 {
 		noScenario = true
 	}
@@ -941,7 +942,7 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 	if err != nil {
 		return verify.Pass{}, err
 	}
-	if noScenario {
+	if noScenario && !unobservable {
 		b.checkNoScenario(&pass)
 	}
 	if pass.Tree != "" {
@@ -957,13 +958,18 @@ func (b *Attempt) Verify(ctx context.Context) (verify.Pass, error) {
 		if err := b.runProofs(ctx, &pass); err != nil {
 			return verify.Pass{}, err
 		}
-		if err := b.checkBuilderModel(ctx, &pass); err != nil {
-			return verify.Pass{}, err
+		if !unobservable {
+			if err := b.checkBuilderModel(ctx, &pass); err != nil {
+				return verify.Pass{}, err
+			}
 		}
 		if !noScenario {
 			if err := b.checkBaseScenarios(ctx, &pass); err != nil {
 				return verify.Pass{}, err
 			}
+		}
+		if err := b.checkLandingSpec(ctx, &pass); err != nil {
+			return verify.Pass{}, err
 		}
 	}
 	if err := b.checkAddedSilencing(&pass); err != nil {

@@ -41,6 +41,9 @@ func (b *Attempt) result(outcome string, extra map[string]any) map[string]any {
 		"resumed_from":     parent,
 		"root_build":       rootRun,
 	}
+	if reason := b.noScenarioReason(); reason != "" {
+		m["no_scenario_reason"] = reason
+	}
 	for k, v := range extra {
 		m[k] = v
 	}

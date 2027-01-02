@@ -174,6 +174,9 @@ func (b *Attempt) commitApproved(ctx context.Context, ap Approved, restart bool)
 	if line := b.scenarioProofLine(); line != "" {
 		b.s.Puts(line)
 	}
+	if reason := b.noScenarioReason(); reason != "" {
+		b.s.Puts("  no scenario: no observable change: " + reason)
+	}
 	for _, line := range b.comparisonLines() {
 		b.s.Puts(line)
 	}

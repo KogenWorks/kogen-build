@@ -1011,7 +1011,7 @@ func makeBindings() []stepBinding {
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				reqFeature := w.checks["reqFeature"].(string)
 				w.fx.prov.then(
-					w.fx.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "req-done\n"}),
+					w.fx.prov.calls("write_file", map[string]any{"path": "app.txt", "content": "req-done\n"}, "write_file", map[string]any{"path": "spec/features/app.feature", "content": specFeature}),
 					w.fx.prov.calls("write_file", map[string]any{"path": project.FeaturePath(specSlug), "content": reqFeature}),
 				)
 				exit1, _, _, err1 := w.fx.runBuild(specSlug)
@@ -1074,6 +1074,103 @@ func makeBindings() []stepBinding {
 				}
 				if strings.Contains(reqBody, "# Acceptance feature") || !strings.Contains(ordBody, "# Acceptance feature") {
 					t.Fatalf("only the ordinary Intent brief carries the acceptance feature")
+				}
+			},
+		},
+		{
+			re: regexp.MustCompile(`^fresh kogen-build repositories for an observable change, an unobservable change and an unused step file$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				request := func() *buildFixture {
+					fx := newBuildFixture(t)
+					_ = os.Remove(filepath.Join(fx.root, project.FeaturePath(specSlug)))
+					_ = os.Remove(filepath.Join(fx.root, specSteps))
+					report := filepath.Join(fx.aux, "green.ndjson")
+					red := filepath.Join(fx.aux, "red.ndjson")
+					for path, status := range map[string]string{report: "PASSED", red: "FAILED"} {
+						text, err := buildNDJSON(project.FeaturePath(specSlug), "# model: none — stateless file update\n"+specFeature, status)
+						if err != nil {
+							t.Fatal(err)
+						}
+						writeFile(t, path, text, 0o644)
+					}
+					cfg, err := project.LoadConfig(fx.root)
+					if err != nil {
+						t.Fatal(err)
+					}
+					cfg.Acceptance.Run = "if grep -qx req-done app.txt; then cp '" + report + "' \"$KOGEN_ACCEPTANCE_REPORT\"; exit 0; fi; cp '" + red + "' \"$KOGEN_ACCEPTANCE_REPORT\"; exit 1"
+					writeFile(t, filepath.Join(fx.root, ".kogen/project.yaml"), project.RenderConfig(cfg), 0o644)
+					fx.git("add", ".kogen/project.yaml")
+					fx.git("commit", "-qm", "request accept command")
+					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), "# Short request\n\nSlug: "+specSlug+"\nModel: not applicable — the request is the whole contract\n\n## Request\nUpdate app.txt.\n", 0o644)
+					fx.approve(specSlug)
+					return fx
+				}
+				w.fx, w.fx2 = request(), request()
+				unused := newBuildFixture(t)
+				report := filepath.Join(unused.aux, "unused.ndjson")
+				text, err := buildNDJSON(project.FeaturePath(specSlug), specFeature, "PASSED")
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, report, text+`{"stepDefinition":{"id":"orphan","sourceReference":{"uri":"`+specSteps+`"}}}`+"\n", 0o644)
+				cfg, err := project.LoadConfig(unused.root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg.Acceptance.Run = "cp '" + report + "' \"$KOGEN_ACCEPTANCE_REPORT\""
+				writeFile(t, filepath.Join(unused.root, ".kogen/project.yaml"), project.RenderConfig(cfg), 0o644)
+				unused.git("add", ".kogen/project.yaml")
+				unused.git("commit", "-qm", "report naming a step definition")
+				unused.approve(specSlug)
+				w.checks = map[string]any{"unused": unused}
+			},
+		},
+		{
+			re: regexp.MustCompile(`^each Build runs$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				run := func(fx *buildFixture) []any {
+					exit, _, out, err := fx.runBuild(specSlug)
+					return []any{exit, out, err}
+				}
+				app := map[string]any{"path": "app.txt", "content": "req-done\n"}
+				w.fx.prov.then(
+					w.fx.prov.calls("write_file", app, "write_file", map[string]any{"path": project.FeaturePath(specSlug), "content": "# model: none — stateless file update\n" + specFeature}),
+					w.fx.prov.calls("finish", map[string]any{"summary": "done"}),
+					w.fx.prov.calls("write_file", map[string]any{"path": "spec/features/app.feature", "content": specFeature}),
+					w.fx.prov.calls("finish", map[string]any{"summary": "done"}),
+				)
+				w.checks["observable"] = run(w.fx)
+				w.fx2.prov.then(w.fx2.prov.calls("write_file", app, "write_file", map[string]any{"path": project.FeaturePath(specSlug), "content": "# no observable change: moved a version pin\n"}))
+				w.checks["unobservable"] = run(w.fx2)
+				unused := w.checks["unused"].(*buildFixture)
+				unused.prov.then(unused.prov.calls("write_file", app))
+				w.checks["unusedStart"] = unused.head()
+				w.checks["refused"] = run(unused)
+			},
+		},
+		{
+			re: regexp.MustCompile(`^the observable change lands with a spec feature only after Build asks for it, the unobservable change lands with its reason, and the unused step file is named and not committed$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				observable, unobservable, refused := w.checks["observable"].([]any), w.checks["unobservable"].([]any), w.checks["refused"].([]any)
+				asked := false
+				for _, raw := range w.fx.prov.rawRequests() {
+					asked = asked || strings.Contains(string(raw), "no lasting scenario")
+				}
+				files := w.fx.git("ls-tree", "-r", "--name-only", "HEAD")
+				if observable[0].(int) != 0 || !asked || !strings.Contains(files, "spec/features/app.feature") || strings.Contains(files, ".kogen/intents/") {
+					t.Fatalf("observable: exit=%v asked=%v files=%s\n%s", observable[0], asked, files, observable[1])
+				}
+				files = w.fx2.git("ls-tree", "-r", "--name-only", "HEAD")
+				if unobservable[0].(int) != 0 || !strings.Contains(unobservable[1].(string), "no observable change: moved a version pin") || strings.Contains(files, "spec/") {
+					t.Fatalf("unobservable: exit=%v files=%s\n%s", unobservable[0], files, unobservable[1])
+				}
+				unused := w.checks["unused"].(*buildFixture)
+				named := false
+				for _, raw := range unused.prov.rawRequests() {
+					named = named || strings.Contains(string(raw), "no feature file in the repository uses: "+specSteps)
+				}
+				if refused[0].(int) == 0 || !named || unused.head() != w.checks["unusedStart"].(string) {
+					t.Fatalf("unused: exit=%v named=%v\n%s", refused[0], named, refused[1])
 				}
 			},
 		},
@@ -2970,8 +3067,8 @@ func TestLivingSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(scenarios) != 22 {
-		t.Fatalf("expected 22 living spec scenarios, got %d", len(scenarios))
+	if len(scenarios) != 23 {
+		t.Fatalf("expected 23 living spec scenarios, got %d", len(scenarios))
 	}
 	verifyProseTags(t, scenarios)
 	bindings := makeBindings()

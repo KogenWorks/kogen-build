@@ -136,7 +136,8 @@ func (b *Attempt) brief() (executor.Brief, error) {
 			"Drive the product the way its user does and check what it does; do not search source text, call existing tests by name, or fail on the starting code only because a new internal name does not exist yet.\n" +
 			"At least one scenario must fail on the starting code (for a removal, prove the removed thing is gone). If the request says behaviour must not change, quote that sentence verbatim in a # comment in " + featurePath + ".\n" +
 			"If the request has state, order or concurrency, also write " + modelPath + " with '// invariant: <name>'. Otherwise add a '# model: none — <reason>' comment line in " + featurePath + ".\n" +
-			"Do not edit " + project.IntentMDPath(b.Slug) + ".\n\n"
+			"Do not edit " + project.IntentMDPath(b.Slug) + ".\n" +
+			b.lastingSpecSection() + "\n"
 		if acceptanceRun != "" {
 			acceptance = "acceptance: " + acceptanceRun + " (runs " + featurePath + ")\n"
 		}
