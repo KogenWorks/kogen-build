@@ -237,7 +237,7 @@ func buildRun(ctx context.Context, s *sys.Session, in Input, out **Attempt) erro
 // cleanPaths is the Git rule of a Build (GIT-1): only this Intent's folder and acceptance
 // files, and other Intents' own folders, may be uncommitted; other Intents stay out of the
 // candidate and the commit (VER-10). It returns the folders to exclude.
-func cleanPaths(repo *git.Repo, intent *project.Intent, provided []string, patchPath string) ([]string, error) {
+func cleanPaths(repo *git.Repo, intent *project.Intent, approvedInputs []string, patchPath string) ([]string, error) {
 	changed, err := repo.ChangedPaths()
 	if err != nil {
 		return nil, err
@@ -250,7 +250,7 @@ func cleanPaths(repo *git.Repo, intent *project.Intent, provided []string, patch
 		}
 	}
 	for _, p := range changed {
-		if !slices.Contains(other, p) && !slices.Contains(intent.Acceptance, p) && !strings.HasPrefix(p, own) && !slices.Contains(provided, p) && (patchPath == "" || p != patchPath) {
+		if !slices.Contains(other, p) && !slices.Contains(intent.Acceptance, p) && !strings.HasPrefix(p, own) && !slices.Contains(approvedInputs, p) && (patchPath == "" || p != patchPath) {
 			dirty = append(dirty, p)
 		}
 	}
@@ -364,11 +364,16 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 	if err != nil {
 		return err
 	}
+	shaped, err := shapedSpecFiles(repo, intent, approval)
+	if err != nil {
+		return err
+	}
+	approvedInputs := slices.Concat(provided, shaped)
 	var patchPath string
 	if proven != nil && providedPath(proven.Patch) {
 		patchPath = proven.Patch
 	}
-	excluded, err := cleanPaths(repo, intent, provided, patchPath)
+	excluded, err := cleanPaths(repo, intent, approvedInputs, patchPath)
 	if err != nil {
 		return err
 	}
@@ -468,7 +473,7 @@ func checked(ctx context.Context, s *sys.Session, in Input, repo *git.Repo, cfg 
 		},
 		s: s, deps: in.Deps, repo: repo, cache: provider.NewCache(nil), facts: facts, intent: intent, model: intent.Model, diag: in.Context, ext: ext,
 	}
-	b.protectProvided(provided)
+	b.protectProvided(approvedInputs)
 	if err := b.openScreen(); err != nil {
 		return err
 	}

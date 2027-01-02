@@ -1,0 +1,213 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/KogenAI/kogen-coordinator/project"
+	"github.com/KogenAI/kogen-verification/verify"
+)
+
+const (
+	shapedSpecModel    = "module shaped { val Safe = true }\n"
+	shapedSpecChanged  = "module shaped { val Safe = false }\n"
+	shapedSpecOriginal = "module shaped { val Before = true }\n"
+	shapedSpecFeature  = "Feature: Shaped behaviour\n  Scenario: Shaped\n    Then it holds\n"
+)
+
+type shapedSpecPlan struct {
+	Mode     string   `json:"mode"`
+	New      []string `json:"new"`
+	Existing []string `json:"existing"`
+	Unnamed  []string `json:"unnamed"`
+	Later    []string `json:"later"`
+	After    []string `json:"after"`
+}
+
+type shapedSpecRun struct {
+	Exit      int             `json:"exit"`
+	Output    string          `json:"output"`
+	Commits   string          `json:"commits"`
+	Committed []string        `json:"committed"`
+	Runs      int             `json:"runs"`
+	Requests  int             `json:"requests"`
+	Builder   []string        `json:"builder"`
+	Reviewer  []string        `json:"reviewer"`
+	Matches   map[string]bool `json:"matches"`
+}
+
+type shapedSpecReviewer struct {
+	approveWithoutReview
+	seen *[]string
+}
+
+func (r shapedSpecReviewer) Review(ctx context.Context, b *Attempt, pass verify.Pass) (Approved, error) {
+	*r.seen = slices.Clone(b.reviewSubject(pass).Candidate.Protected)
+	return r.approveWithoutReview.Review(ctx, b, pass)
+}
+
+func shapedSpecBytes(p, model string) string {
+	if strings.HasSuffix(p, ".qnt") {
+		return model
+	}
+	return shapedSpecFeature + "# " + model
+}
+
+func shapedSpecChecks(e *env) {
+	e.t.Helper()
+	cfg, err := project.LoadConfig(e.root)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	intent, _, err := project.CheckIntent(e.root, testSlug, nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	baseline, err := project.Baseline(e.root, testSlug, cfg)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	repo := e.gitRepo()
+	head := repo.Head()
+	tree, err := repo.Tree(head, nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	rd := &verify.Readiness{Root: e.root, Repo: repo, Config: cfg}
+	ready := &verify.Ready{Intent: intent, Model: intent.Model, Baseline: baseline,
+		SHA256: project.Hash(e.root, baseline), Head: head, CandidateTree: tree}
+	if err := rd.RecordPass(sessionOf(e), testSlug, ready); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func shapedSpecApprove(e *env) {
+	e.t.Helper()
+	cfg, err := project.LoadConfig(e.root)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	baseline, err := project.Baseline(e.root, testSlug, cfg)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := project.WriteApproval(e.root, project.Approval{
+		Slug: testSlug, SHA256: project.Hash(e.root, baseline), Base: e.head(),
+		Approver:   "Kogen Integration <kogen-integration@example.invalid>",
+		ApprovedAt: time.Now().UTC().Truncate(time.Second).Format("2006-01-02T15:04:05Z"),
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestShapedSpecFilesAcceptance(t *testing.T) {
+	var plan shapedSpecPlan
+	if err := json.Unmarshal([]byte(os.Getenv("SHAPED_SPEC_PLAN")), &plan); err != nil {
+		t.Fatal(err)
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	tool := filepath.Join(e.aux, "quint.js")
+	writeFile(t, tool, "", 0o644)
+
+	for _, p := range append(slices.Clone(plan.Existing), plan.Later...) {
+		e.write(p, shapedSpecBytes(p, shapedSpecOriginal))
+		e.run("git", "add", p)
+	}
+	if len(plan.Existing)+len(plan.Later) > 0 {
+		e.run("git", "commit", "-qm", "fixture specification")
+	}
+	shaped := append(slices.Clone(plan.New), plan.Existing...)
+	for _, p := range append(slices.Clone(shaped), plan.Unnamed...) {
+		e.write(p, shapedSpecBytes(p, shapedSpecModel))
+	}
+	if named := append(slices.Clone(shaped), plan.Later...); len(named) > 0 {
+		intent := e.read(project.IntentMDPath(testSlug))
+		intent += "\n## Specification\n\nShaped specification files: `" + strings.Join(named, "`, `") + "`.\n"
+		e.write(project.IntentMDPath(testSlug), intent)
+	}
+	shapedSpecChecks(e)
+	shapedSpecApprove(e)
+
+	for _, p := range append(slices.Clone(plan.Later), plan.After...) {
+		e.write(p, shapedSpecBytes(p, shapedSpecChanged))
+	}
+	switch plan.Mode {
+	case "edited", "renewed":
+		for _, p := range shaped {
+			e.write(p, shapedSpecBytes(p, shapedSpecChanged))
+		}
+	case "reverted":
+		for _, p := range plan.Existing {
+			e.write(p, shapedSpecBytes(p, shapedSpecOriginal))
+		}
+	}
+	if plan.Mode == "renewed" {
+		time.Sleep(2 * time.Second)
+		shapedSpecChecks(e)
+	}
+
+	build := func() shapedSpecRun {
+		var reviewer []string
+		start, before, runs := e.head(), e.prov.count(), len(e.runIDs())
+		e.prov.replace(landScript(e.prov)...)
+		a := e.build(func(in *Input) {
+			in.Deps.Tools = verify.Tools{Node: node, Quint: tool}
+			in.Reviewer = shapedSpecReviewer{seen: &reviewer}
+		})
+		got := shapedSpecRun{Exit: a.exit, Output: a.shown(), Commits: e.gitOut("rev-list", "--count", start+"..HEAD"),
+			Runs: len(e.runIDs()) - runs, Requests: e.prov.count() - before, Reviewer: reviewer, Matches: map[string]bool{}}
+		if got.Commits != "0" {
+			got.Committed = strings.Fields(e.gitOut("diff", "--name-only", start, "HEAD"))
+			for _, p := range got.Committed {
+				disk, err := os.ReadFile(filepath.Join(e.root, p))
+				got.Matches[p] = err == nil && strings.TrimSpace(string(disk)) == e.gitOut("show", "HEAD:"+p)
+			}
+		}
+		if got.Requests > 0 {
+			var text strings.Builder
+			items, _ := e.prov.requests()[before]["input"].([]any)
+			for _, item := range items {
+				m, _ := item.(map[string]any)
+				content, _ := m["content"].([]any)
+				for _, block := range content {
+					b, _ := block.(map[string]any)
+					s, _ := b["text"].(string)
+					text.WriteString(s)
+				}
+			}
+			_, section, _ := strings.Cut(text.String(), "# Protected paths (never edit)")
+			section, _, _ = strings.Cut(section, "# Working rules")
+			for _, line := range strings.Split(section, "\n") {
+				if p, ok := strings.CutPrefix(line, "- "); ok {
+					got.Builder = append(got.Builder, p)
+				}
+			}
+		}
+		return got
+	}
+
+	results := []shapedSpecRun{build()}
+	if plan.Mode == "edited" {
+		shapedSpecChecks(e)
+		shapedSpecApprove(e)
+		results = append(results, build())
+	}
+	data, err := json.Marshal(results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("SHAPED_SPEC_OUT"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

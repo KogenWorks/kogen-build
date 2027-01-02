@@ -6,7 +6,8 @@ Before creating `.kogen/local/runs/<id>`, `build.Build` refuses:
 
 - an unapproved Intent (`intent/not_approved`, exit `5`),
 - an Intent modified after approval (`intent/changed_since_approval`, exit `1`),
-- a dirty working tree outside Intent files and provided files (`environment/dirty_tree`, exit `5`),
+- a spec file of the Intent that differs in bytes or presence from the approved checkout, or an uncommitted spec file that the Intent names while no readiness record counts (`intent/changed_since_approval`, exit `1`, naming the file and `kogen intent approve <slug>`),
+- a dirty working tree outside Intent files, provided files and the Intent's spec files (`environment/dirty_tree`, exit `5`, listed by name),
 - a provided file that is missing, changed or reached through a symlink, or a listed path that is not clean and relative or is inside `.git` or `.kogen` at any depth (`environment/provided_files`, exit `5`),
 - a missing `acceptance.feature` on a non-request Intent without valid one-time proofs (`intent/missing_acceptance`, exit `1`),
 - a repository without Git commit identity (`environment/git_identity_missing`, exit `3`).
@@ -14,6 +15,8 @@ Before creating `.kogen/local/runs/<id>`, `build.Build` refuses:
 None of these refusals creates a run folder or moves HEAD.
 
 A provided file is one that `<git directory>/kogen-provided/<slug>.json` lists with its SHA-256. The Build may start with it uncommitted, protects it like the baseline and commits it in the Build commit. Nothing else commits it.
+
+A spec file is `spec/quint/*.qnt` or `spec/features/*.feature`, directly in that folder. The spec files of an Intent are those whose repository-relative path the Intent text contains and whose bytes in the approved checkout, new or changed, differ from the approval's base commit. The approved checkout is the `candidate_tree` of `.kogen/local/readiness/<slug>.json`; that record counts only when its `sha256` and `head` equal the approval's `sha256` and `base`, its tree is readable and it was not rewritten after the approval file. The Build may start with these files uncommitted, protects them like provided files with their approved bytes, gives them to the builder and the reviewer as protected paths, keeps them through resume, correction and recovery, and commits them in the Build commit. An Intent without spec files needs no readiness record.
 
 ## Native Build landing and already-present handling (`@BLD-2`)
 
