@@ -88,6 +88,17 @@ func proseLines(text string) []string {
 	return lines
 }
 
+const retireAllIntentFoldersSentence = "This change retires all earlier Intent folders."
+
+func retiresAllIntentFolders(text string) bool {
+	return slices.Contains(proseLines(text), retireAllIntentFoldersSentence)
+}
+
+func inIntentFolder(p string) bool {
+	rest, ok := strings.CutPrefix(p, ".kogen/intents/")
+	return ok && strings.Contains(rest, "/")
+}
+
 // intentSlugs are the slugs of the Intent folders among paths, longest first: the longest
 // matching owner wins for legacy names where slugs overlap.
 func intentSlugs(paths []string) []string {
@@ -140,7 +151,16 @@ func (b *Attempt) historicalTracked() (map[string]bool, []string, error) {
 			tracked[p] = true
 		}
 	}
-	return tracked, intentSlugs(parts), nil
+	slugs, err := b.earlierIntentSlugs()
+	return tracked, slugs, err
+}
+
+func (b *Attempt) earlierIntentSlugs() ([]string, error) {
+	everCommitted, err := b.repo.OK("log", "--format=", "--name-only", "--no-renames", "-z", b.Start, "--", ".kogen/intents")
+	if err != nil {
+		return nil, err
+	}
+	return intentSlugs(strings.Split(everCommitted, "\x00")), nil
 }
 
 func isHistoricalPrefix(rel string) bool {
@@ -260,6 +280,7 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 	if err := b.retiredScenarioFiles(tracked, scenarios, files); err != nil {
 		return nil, nil, nil, err
 	}
+	allFolders := retiresAllIntentFolders(b.IntentText)
 	var refused, retired []string
 	identities := map[string]string{}
 	for _, p := range changed {
@@ -268,7 +289,7 @@ func (b *Attempt) historicalChanges(tree string) ([]string, []string, map[string
 			continue
 		}
 		identities[p] = owner
-		if !present[p] && (owners[owner] || files[p]) {
+		if !present[p] && (owners[owner] || files[p] || allFolders && inIntentFolder(p)) {
 			retired = append(retired, p)
 		} else if !present[p] || !b.allowsEdit(p) {
 			refused = append(refused, p)

@@ -15,6 +15,7 @@
   - `01-build-and-custody.feature` (`@BLD-1` .. `@BLD-10`)
   - `02-resume-and-recovery.feature` (`@RES-1` .. `@RES-7`)
   - `03-cli-and-reconstruction.feature` (`@CLI-1` .. `@CLI-6`)
+- `spec/cucumber/` — Gherkin features bound by `features/steps` and run with Cucumber by a Build that changes them.
 - `spec/gherkin_test.go` and `spec/spec_test.go` — zero-dependency Go runner (`//go:build spec`, offline, parallel) executing all scenarios against `build` and a freshly built `cmd/kogen-build` binary.
 - `spec/check.sh` — configured `spec` check entry point run on every Build.
 

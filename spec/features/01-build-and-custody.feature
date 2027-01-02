@@ -27,6 +27,8 @@ Feature: Build lifecycle and custody
     Then the first edit is auto-restored and warned, and the second stops the Build as candidate/baseline_changed without committing
     When a Build edits the earlier Intent's tracked file versus deletes it under an explicit retirement sentence
     Then editing stops commit as candidate/history_changed, editing a retired file also stops as candidate/history_changed, and deleting the retired file lands
+    When a Build deletes the earlier Intent's folder versus its step file under the sentence that retires all earlier Intent folders
+    Then deleting the folder lands and deleting the step file stops as candidate/history_changed
 
   @BLD-5
   Scenario: Allowed protected edits land after verification with the edited config and refuse aliased files

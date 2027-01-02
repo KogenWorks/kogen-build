@@ -142,33 +142,14 @@ func (b *Attempt) checkStepFilesUsed(ctx context.Context, pass *verify.Pass, tre
 	if err != nil {
 		return err
 	}
-	startFiles, err := b.treeFiles(b.Start)
-	if err != nil {
-		return err
-	}
 	changedSteps := map[string]bool{}
 	for _, p := range changed {
 		if strings.HasPrefix(p, stepsDir+"/") && slices.Contains(files, p) {
 			changedSteps[p] = true
 		}
 	}
-	var endedFeatures []string
-	for _, p := range changed {
-		if isRepositoryFeature(p) && slices.Contains(startFiles, p) {
-			endedFeatures = append(endedFeatures, p)
-		}
-	}
-	if len(changedSteps) == 0 && len(endedFeatures) == 0 {
+	if len(changedSteps) == 0 {
 		return nil
-	}
-
-	targets := maps.Clone(changedSteps)
-	var baseUsed map[string]bool
-	if len(endedFeatures) > 0 {
-		if baseUsed, err = b.usedAtStart(ctx, endedFeatures); err != nil {
-			return b.failOnBrokenRun(pass, err)
-		}
-		maps.Copy(targets, baseUsed)
 	}
 
 	var features, others []string
@@ -195,7 +176,7 @@ func (b *Attempt) checkStepFilesUsed(ctx context.Context, pass *verify.Pass, tre
 	}
 	defer os.RemoveAll(scratch)
 	for i, feature := range features {
-		if i >= changedCount && i > 0 && len(unusedStepFiles(targets, total)) == 0 {
+		if i >= changedCount && i > 0 && len(unusedStepFiles(changedSteps, total)) == 0 {
 			break
 		}
 		result, err := b.runFeature(ctx, b.Root, filepath.Join(scratch, strconv.Itoa(i)), feature)
@@ -209,7 +190,7 @@ func (b *Attempt) checkStepFilesUsed(ctx context.Context, pass *verify.Pass, tre
 			lasting = append(lasting, feature)
 		}
 	}
-	if unused := unusedStepFiles(targets, total); len(unused) > 0 {
+	if unused := unusedStepFiles(changedSteps, total); len(unused) > 0 {
 		failCheck(pass, stepUsageCheck, b.Config.Acceptance.Run,
 			"step files that no feature file in the repository uses: "+strings.Join(unused, ", ")+". Add their scenarios to a feature file under spec/, or remove the step files.")
 	}
@@ -226,25 +207,6 @@ func (b *Attempt) failOnBrokenRun(pass *verify.Pass, err error) error {
 	}
 	failCheck(pass, stepUsageCheck, b.Config.Acceptance.Run, broken.Error())
 	return nil
-}
-
-func (b *Attempt) usedAtStart(ctx context.Context, features []string) (map[string]bool, error) {
-	used := map[string]bool{}
-	startTree, err := b.repo.Resolve(b.Start + "^{tree}")
-	if err != nil {
-		return nil, err
-	}
-	err = b.inFreshCheckout(ctx, startTree, func(checkout, scratch string) error {
-		for i, feature := range features {
-			result, err := b.runFeature(ctx, checkout, filepath.Join(scratch, strconv.Itoa(i)), feature)
-			if err != nil {
-				return err
-			}
-			maps.Copy(used, result.used)
-		}
-		return nil
-	})
-	return used, err
 }
 
 func (b *Attempt) checkInFreshCheckout(ctx context.Context, pass *verify.Pass, tree string, features []string) error {

@@ -675,8 +675,13 @@ func (b *Attempt) toolProgress(name, path string, failed bool) {
 // historyNotice preserves the ordinary warning unless the approved text grants retirement.
 func (b *Attempt) historyNotice() string {
 	owners, files, scenarios := retirementSentences(b.IntentText)
-	if len(owners)+len(files)+len(scenarios) == 0 {
+	allFolders := retiresAllIntentFolders(b.IntentText)
+	if !allFolders && len(owners)+len(files)+len(scenarios) == 0 {
 		return historicalFilesNotice + " If historical files obstruct the work, report the owner and paths; ask for them to be named for retirement in the request and carried into the approved Intent before attempting edits."
 	}
-	return `Files of another Intent and its owned steps and drivers must not be edited. Only files expressly retired by this approved Intent may be deleted, never edited; the frozen approved baseline is not released. Use shell rm to delete authorized files. All other historical files remain protected. If historical files obstruct the work, report the owner and paths; ask for them to be named for retirement in the request and carried into the approved Intent before attempting edits. A new step file needs its own world key rather than a shared fixture key. The Intent's own folder under .kogen/intents and newly added files remain editable.`
+	deletable := "Only files expressly retired by this approved Intent may be deleted, never edited"
+	if allFolders {
+		deletable = "This approved Intent retires all earlier Intent folders: any tracked file in another Intent's folder under .kogen/intents may be deleted, never edited. Step files and drivers in features/steps named after another Intent may be deleted only when expressly retired by name"
+	}
+	return "Files of another Intent and its owned steps and drivers must not be edited. " + deletable + `; the frozen approved baseline is not released. Use shell rm to delete authorized files. All other historical files remain protected. If historical files obstruct the work, report the owner and paths; ask for them to be named for retirement in the request and carried into the approved Intent before attempting edits. A new step file needs its own world key rather than a shared fixture key. The Intent's own folder under .kogen/intents and newly added files remain editable.`
 }

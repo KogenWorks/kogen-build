@@ -87,11 +87,9 @@ func (b *Attempt) protectScreenFiles() error {
 	owners, files, _ := retirementSentences(b.IntentText)
 	var slugs []string
 	if len(owners) > 0 {
-		intents, err := b.repo.OK("ls-tree", "-r", "--name-only", "-z", b.Start, "--", ".kogen/intents")
-		if err != nil {
+		if slugs, err = b.earlierIntentSlugs(); err != nil {
 			return err
 		}
-		slugs = intentSlugs(strings.Split(intents, "\x00"))
 	}
 	for _, entry := range strings.Split(listing, "\x00") {
 		meta, p, ok := strings.Cut(entry, "\t")

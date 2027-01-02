@@ -302,6 +302,8 @@ one per target (not in code). Supported wording is:
 - `This change retires Intent other.` for its tracked Intent subtree and owned steps and drivers.
 - `This change retires the acceptance scenarios of Intent other.` for its acceptance file.
 - `This change retires features/steps/other__steps.js.` for exactly that repository-relative file.
+- `This change retires all earlier Intent folders.` for every tracked file in the Intent folder of
+  every earlier Intent, not their steps or drivers, which stay protected after the folder is gone.
 - `This change retires scenario Exact title of Intent other.` for a scenario; its acceptance file
   may be deleted only when every scenario in that file is named for retirement.
 

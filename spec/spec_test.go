@@ -1348,6 +1348,38 @@ func makeBindings() []stepBinding {
 			},
 		},
 		{
+			re: regexp.MustCompile(`^a Build deletes the earlier Intent's folder versus its step file under the sentence that retires all earlier Intent folders$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				oldSteps := "features/steps/old__steps.js"
+				for name, doomed := range map[string]string{"folder": ".kogen/intents/old", "steps": oldSteps} {
+					fx := newBuildFixture(t)
+					writeFile(t, filepath.Join(fx.root, ".kogen/intents/old/intent.md"), "# Old\n", 0o644)
+					writeFile(t, filepath.Join(fx.root, oldSteps), "// old steps\n", 0o644)
+					fx.git("add", ".kogen/intents/old/intent.md", oldSteps)
+					fx.git("commit", "-qm", "add old intent")
+					cur, _ := os.ReadFile(filepath.Join(fx.root, project.IntentMDPath(specSlug)))
+					writeFile(t, filepath.Join(fx.root, project.IntentMDPath(specSlug)), string(cur)+"\nThis change retires all earlier Intent folders.\n", 0o644)
+					fx.approve(specSlug)
+					fx.prov.then(fx.prov.calls("shell", map[string]any{"command": "rm -r " + doomed}))
+					_, outcome, _, _ := fx.runBuild(specSlug)
+					w.checks["all_folders_"+name] = []any{outcome.Error, fx.git("ls-tree", "-r", "--name-only", "HEAD", "--", doomed)}
+				}
+			},
+		},
+		{
+			re: regexp.MustCompile(`^deleting the folder lands and deleting the step file stops as candidate/history_changed$`),
+			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
+				folder, steps := w.checks["all_folders_folder"].([]any), w.checks["all_folders_steps"].([]any)
+				if folder[0].(*sys.Error) != nil || folder[1].(string) != "" {
+					t.Fatalf("deleting the folder did not land: err=%+v left=%q", folder[0], folder[1])
+				}
+				se := steps[0].(*sys.Error)
+				if se == nil || se.Reason != "history_changed" || steps[1].(string) == "" {
+					t.Fatalf("deleting the step file: got err=%+v left=%q, want history_changed and the file kept", se, steps[1])
+				}
+			},
+		},
+		{
 			re: regexp.MustCompile(`^a fresh kogen-build repository whose Intent allows adding a check to \.kogen/project\.yaml$`),
 			fn: func(t *testing.T, w *buildWorld, st gherkinStep, m []string) {
 				w.checks = map[string]any{}

@@ -8,6 +8,8 @@ github.com/KogenAI/kogen-review v0.0.0-20261229101948-2c475a2afca0 h1:uKn2VZT/o7
 github.com/KogenAI/kogen-review v0.0.0-20261229101948-2c475a2afca0/go.mod h1:DQo1VgWCUz3YRDa6FHOqFYrYryTFWTjuMou3owviBlQ=
 github.com/KogenAI/kogen-review v0.0.0-20270101130935-aabc5bf95b88 h1:0JRMO7wNgwpk/+qN6icmPb49xUZQK7qXUJ7umHFrvM8=
 github.com/KogenAI/kogen-review v0.0.0-20270101130935-aabc5bf95b88/go.mod h1:egKSf2P7mCo0vmkcSW+d6Q8B5jAaOaNegoWjUUS7fCs=
+github.com/KogenAI/kogen-review v0.0.0-20270102094808-f194194db179 h1:/HTPzUuUWaF0O67tyUfFFWD3UCQrEOKj6XgNGl2oyuM=
+github.com/KogenAI/kogen-review v0.0.0-20270102094808-f194194db179/go.mod h1:egKSf2P7mCo0vmkcSW+d6Q8B5jAaOaNegoWjUUS7fCs=
 github.com/KogenAI/kogen-verification v0.0.0-20261229122156-711cbf09e66c h1:3BQvIrD3gmrXp5d41UBM0R6aA78hTySC+5xfAZbngy0=
 github.com/KogenAI/kogen-verification v0.0.0-20261229122156-711cbf09e66c/go.mod h1:cg0B8IAUTQyRNu7xpkG+y7vVMaYqZFH8F/1bxM+LLeE=
 github.com/KogenAI/kogen-verification v0.0.0-20261230163949-efc2f04f4267 h1:j310B1+uN5IIzxssdpS0u7FfRE5JUgu07eMWRyi3WYU=
